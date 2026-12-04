@@ -672,7 +672,7 @@ func buildRustErrors(component ComponentDefinition, w LanguageWriter) {
 	rl(w, "}")
 	rl(w, "")
 	rl(w, fmt.Sprintf("/// Error returned by the %s library or by the Rust binding.", NameSpace))
-	rl(w, "#[derive(Debug, Clone, PartialEq, Eq)]")
+	rl(w, "#[derive(Clone, PartialEq, Eq)]")
 	rl(w, "pub struct Error {")
 	rl(w, "  pub code: i32,")
 	rl(w, "  pub message: String,")
@@ -710,6 +710,13 @@ func buildRustErrors(component ComponentDefinition, w LanguageWriter) {
 	rl(w, "  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {")
 	rl(w, "    let message = if self.message.is_empty() { self.description() } else { self.message.as_str() };")
 	rl(w, fmt.Sprintf("    write!(f, \"%sError {} ({}): {}\", self.name(), self.code, message)", NameSpace))
+	rl(w, "  }")
+	rl(w, "}")
+	rl(w, "")
+	rl(w, "// Debug prints the readable message, so that `unwrap()` and `fn main() -> Result<()>` report useful text.")
+	rl(w, "impl fmt::Debug for Error {")
+	rl(w, "  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {")
+	rl(w, "    fmt::Display::fmt(self, f)")
 	rl(w, "  }")
 	rl(w, "}")
 	rl(w, "")
@@ -971,7 +978,7 @@ func buildRustApi(component ComponentDefinition, w LanguageWriter) error {
 }
 
 // rustWriteFromRaw writes the constructor that lets another component create instances of this class.
-func rustWriteFromRaw(w LanguageWriter) {
+func rustWriteFromRaw(component ComponentDefinition, w LanguageWriter) {
 	rl(w, "  /// Creates an instance from a handle returned by the library behind `wrapper`. The instance takes over one")
 	rl(w, "  /// reference of the handle. This is meant for bindings of components that import this component.")
 	rl(w, "  ///")
@@ -981,6 +988,21 @@ func rustWriteFromRaw(w LanguageWriter) {
 	rl(w, "  pub unsafe fn from_raw(wrapper: &Wrapper, handle: Handle) -> Self {")
 	rl(w, "    Self::from_handle(wrapper.inner.clone(), handle)")
 	rl(w, "  }")
+	if acquireMethod, ok := findRustGlobalMethod(component, component.Global.AcquireMethod); ok {
+		exportName := GetCExportName(component.NameSpace, "Wrapper", acquireMethod, true)
+		rl(w, "")
+		rl(w, "  /// Creates an instance from a handle that is only borrowed, for example one that the library passes to a")
+		rl(w, "  /// callback. A new reference is acquired, so the instance can be dropped without affecting the caller.")
+		rl(w, "  ///")
+		rl(w, "  /// # Safety")
+		rl(w, "  /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.")
+		rl(w, "  pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {")
+		rl(w, "    let inner = &wrapper.inner;")
+		rl(w, fmt.Sprintf("    let code = (inner.api.%s)(handle);", exportName))
+		rl(w, "    inner.check(handle, code)?;")
+		rl(w, "    Ok(Self::from_handle(inner.clone(), handle))")
+		rl(w, "  }")
+	}
 }
 
 // rustParentClassName returns the IDL name of the class a class derives from, or an empty string for the base class.
@@ -1083,7 +1105,7 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		rl(w, "    Self { inner, handle }")
 		rl(w, "  }")
 		rl(w, "")
-		rustWriteFromRaw(w)
+		rustWriteFromRaw(component, w)
 		rl(w, "")
 		rl(w, "  fn inner_arc(&self) -> &Arc<Inner> {")
 		rl(w, "    &self.inner")
@@ -1112,7 +1134,7 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		rl(w, fmt.Sprintf("    Self { parent: %s::from_handle(inner, handle) }", parent))
 		rl(w, "  }")
 		rl(w, "")
-		rustWriteFromRaw(w)
+		rustWriteFromRaw(component, w)
 	}
 
 	hasTypeId := rustHasClassTypeId(component)
@@ -1127,6 +1149,22 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 			rl(w, "  pub fn is<T: Class>(&self) -> bool {")
 			rl(w, "    self.class_type_id().map_or(false, |id| T::TYPE_IDS.contains(&id))")
 			rl(w, "  }")
+			if acquireMethod, ok := findRustGlobalMethod(component, component.Global.AcquireMethod); ok {
+				exportName := GetCExportName(component.NameSpace, "Wrapper", acquireMethod, true)
+				rl(w, "")
+				rl(w, "  /// Returns another reference to the instance as class `T`, or `None` if it is not an instance of `T`.")
+				rl(w, "  /// In contrast to `downcast`, the instance stays usable, so it can be tested against several classes.")
+				rl(w, "  pub fn cast<T: Class>(&self) -> Option<T> {")
+				rl(w, "    if !self.is::<T>() {")
+				rl(w, "      return None;")
+				rl(w, "    }")
+				rl(w, fmt.Sprintf("    let code = unsafe { (self.inner.api.%s)(self.handle) };", exportName))
+				rl(w, "    if code != 0 {")
+				rl(w, "      return None;")
+				rl(w, "    }")
+				rl(w, fmt.Sprintf("    Some(T::from_base(%s { inner: self.inner.clone(), handle: self.handle }))", className))
+				rl(w, "  }")
+			}
 		} else {
 			rl(w, "  fn into_base(self) -> Base {")
 			rl(w, "    self.parent.into_base()")
