@@ -36,6 +36,11 @@ RUN (cd /opt && curl -O -L 'http://downloads.sourceforge.net/project/freepascal/
 RUN (cd /opt && curl -O -L https://golang.org/dl/go1.17.2.linux-amd64.tar.gz && tar zxvf go1.17.2.linux-amd64.tar.gz)
 ENV PATH="${PATH}:/opt/go/bin"
 
+# Rust
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+ENV PATH="${PATH}:/opt/cargo/bin"
+
 # Java & Mono
 RUN dnf -y install java-11-openjdk-devel
 RUN rpm --import https://download.mono-project.com/repo/xamarin.gpg \

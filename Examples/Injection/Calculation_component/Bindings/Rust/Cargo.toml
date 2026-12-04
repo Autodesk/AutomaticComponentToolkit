@@ -1,0 +1,7 @@
+[package]
+name = "calculation"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+numbers = { path = "../../../Numbers_component/Bindings/Rust" }

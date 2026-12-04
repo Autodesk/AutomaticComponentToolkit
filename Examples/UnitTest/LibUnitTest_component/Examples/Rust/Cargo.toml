@@ -1,0 +1,11 @@
+[package]
+name = "libunittest_example"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libunittest = { path = "../../Bindings/Rust" }
+
+[[bin]]
+name = "libunittest_example"
+path = "LibUnitTest_example.rs"
