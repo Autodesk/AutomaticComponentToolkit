@@ -647,6 +647,8 @@ func buildRustBinding(component ComponentDefinition, w LanguageWriter) error {
 		rl(w, "  #[doc(hidden)]")
 		rl(w, "  const TYPE_IDS: &'static [u64];")
 		rl(w, "  #[doc(hidden)]")
+		rl(w, "  const TYPE_ID: u64;")
+		rl(w, "  #[doc(hidden)]")
 		rl(w, fmt.Sprintf("  fn from_base(base: %s) -> Self;", rustTypeName(component.Global.BaseClassName)))
 		rl(w, "}")
 		rl(w, "")
@@ -768,10 +770,74 @@ func buildRustEnums(component ComponentDefinition, w LanguageWriter) {
 	}
 }
 
+// rustStructLayout returns the size of a struct with the packed layout of the C ABI, its alignment and whether the
+// natural layout of C yields the same layout (i.e. whether no padding would be inserted).
+func rustStructLayout(component ComponentDefinition, name string) (uint64, uint64, bool) {
+	var structure *ComponentDefinitionStruct
+	for i := range component.Structs {
+		if component.Structs[i].Name == name {
+			structure = &component.Structs[i]
+		}
+	}
+	if structure == nil {
+		return 0, 1, false
+	}
+	var offset, maxAlign uint64 = 0, 1
+	natural := true
+	for _, m := range structure.Members {
+		var size, align uint64
+		switch m.Type {
+		case "uint8", "int8", "bool":
+			size, align = 1, 1
+		case "uint16", "int16":
+			size, align = 2, 2
+		case "uint32", "int32", "single", "enum":
+			size, align = 4, 4
+		case "uint64", "int64", "double":
+			size, align = 8, 8
+		case "struct":
+			var nested bool
+			size, align, nested = rustStructLayout(component, m.Class)
+			if !nested {
+				align = 1
+				natural = false
+			}
+		default:
+			// pointers depend on the platform
+			size, align = 8, 8
+			natural = false
+		}
+		count := uint64(1)
+		if m.Rows > 0 {
+			count *= uint64(m.Rows)
+		}
+		if m.Columns > 0 {
+			count *= uint64(m.Columns)
+		}
+		if offset%align != 0 {
+			natural = false
+		}
+		offset += size * count
+		if align > maxAlign {
+			maxAlign = align
+		}
+	}
+	if offset%maxAlign != 0 {
+		natural = false
+	}
+	return offset, maxAlign, natural
+}
+
 func buildRustStructs(component ComponentDefinition, w LanguageWriter) error {
 	for _, s := range component.Structs {
-		// the C ABI of ACT components packs structs without padding (#pragma pack(1))
-		rl(w, "#[repr(C, packed)]")
+		// the C ABI of ACT components packs structs without padding (#pragma pack(1)). Where the natural layout of
+		// C has no padding either, a plain repr(C) struct is used, which allows to borrow its fields.
+		size, _, natural := rustStructLayout(component, s.Name)
+		if natural {
+			rl(w, "#[repr(C)]")
+		} else {
+			rl(w, "#[repr(C, packed)]")
+		}
 		rl(w, "#[derive(Debug, Copy, Clone, PartialEq)]")
 		rl(w, fmt.Sprintf("pub struct %s {", rustTypeName(s.Name)))
 		for _, m := range s.Members {
@@ -782,6 +848,9 @@ func buildRustStructs(component ComponentDefinition, w LanguageWriter) error {
 			rl(w, fmt.Sprintf("  pub %s: %s,", rustSnakeCase(m.Name), memberType))
 		}
 		rl(w, "}")
+		rl(w, "")
+		rl(w, fmt.Sprintf("// the size has to match the packed layout of the C ABI"))
+		rl(w, fmt.Sprintf("const _: () = assert!(std::mem::size_of::<%s>() == %d);", rustTypeName(s.Name), size))
 		rl(w, "")
 	}
 	return nil
@@ -800,6 +869,10 @@ func buildRustFunctionTypes(component ComponentDefinition, w LanguageWriter) err
 			}
 		}
 		rl(w, fmt.Sprintf("/// %s", rustDoc(functiontype.FunctionDescription)))
+		rl(w, "///")
+		rl(w, "/// The function is called by the library and has to follow the C ABI: it cannot return a `Result`,")
+		rl(w, "/// so failures have to be reported through the output parameters. It must not panic, as a panic")
+		rl(w, "/// that would unwind into the library aborts the process.")
 		rl(w, fmt.Sprintf("pub type %s = unsafe extern \"C\" fn(%s);", rustTypeName(functiontype.FunctionName), strings.Join(types, ", ")))
 		rl(w, "")
 	}
@@ -1059,6 +1132,23 @@ func rustAncestors(component ComponentDefinition, class ComponentDefinitionClass
 	}
 }
 
+// rustDescendants returns all classes that are derived from a class, directly or indirectly.
+func rustDescendants(component ComponentDefinition, class ComponentDefinitionClass) []ComponentDefinitionClass {
+	result := []ComponentDefinitionClass{}
+	for _, candidate := range component.Classes {
+		if candidate.ClassName == class.ClassName {
+			continue
+		}
+		for _, ancestor := range rustAncestors(component, candidate) {
+			if ancestor == rustTypeName(class.ClassName) {
+				result = append(result, candidate)
+				break
+			}
+		}
+	}
+	return result
+}
+
 // rustTypeIds returns the class type ids of a class and of all classes derived from it.
 func rustTypeIds(component ComponentDefinition, class ComponentDefinitionClass) []string {
 	ids := []string{}
@@ -1179,6 +1269,24 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		rl(w, "      Err(self)")
 		rl(w, "    }")
 		rl(w, "  }")
+		if descendants := rustDescendants(component, class); len(descendants) > 0 {
+			kindName := className + "Kind"
+			rl(w, "")
+			rl(w, "  /// Resolves the most specific class of the instance, to be used in a `match`.")
+			rl(w, fmt.Sprintf("  pub fn into_kind(self) -> %s {", kindName))
+			rl(w, "    let id = match self.class_type_id() {")
+			rl(w, "      Ok(id) => id,")
+			rl(w, fmt.Sprintf("      Err(_) => return %s::Other(self),", kindName))
+			rl(w, "    };")
+			for _, d := range descendants {
+				dn := rustTypeName(d.ClassName)
+				rl(w, fmt.Sprintf("    if id == %s::TYPE_ID {", dn))
+				rl(w, fmt.Sprintf("      return %s::%s(%s::from_base(self.into_base()));", kindName, dn, dn))
+				rl(w, "    }")
+			}
+			rl(w, fmt.Sprintf("    %s::Other(self)", kindName))
+			rl(w, "  }")
+		}
 	}
 
 	for _, method := range class.Methods {
@@ -1190,6 +1298,20 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 	}
 	rl(w, "}")
 	rl(w, "")
+
+	if hasTypeId {
+		if descendants := rustDescendants(component, class); len(descendants) > 0 {
+			rl(w, fmt.Sprintf("/// The most specific class of a `%s`, see `%s::into_kind`.", className, className))
+			rl(w, fmt.Sprintf("pub enum %sKind {", className))
+			for _, d := range descendants {
+				rl(w, fmt.Sprintf("  %s(%s),", rustTypeName(d.ClassName), rustTypeName(d.ClassName)))
+			}
+			rl(w, fmt.Sprintf("  /// The instance is not of a more specific class (or the class is unknown to this binding)."))
+			rl(w, fmt.Sprintf("  Other(%s),", className))
+			rl(w, "}")
+			rl(w, "")
+		}
+	}
 
 	rl(w, fmt.Sprintf("impl fmt::Debug for %s {", className))
 	rl(w, "  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {")
@@ -1210,6 +1332,8 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		}
 		rl(w, fmt.Sprintf("impl Class for %s {", className))
 		rl(w, fmt.Sprintf("  const TYPE_IDS: &'static [u64] = &[%s];", strings.Join(rustTypeIds(component, class), ", ")))
+		ownId, _ := class.classTypeId(component.NameSpace)
+		rl(w, fmt.Sprintf("  const TYPE_ID: u64 = 0x%016X;", ownId))
 		rl(w, "")
 		rl(w, fmt.Sprintf("  fn from_base(base: %s) -> Self {", rustTypeName(component.Global.BaseClassName)))
 		rl(w, "    "+expr)
