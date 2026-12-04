@@ -265,6 +265,7 @@ struct Api {
 
 impl Api {
   /// Loads all functions using a function that resolves the address of a symbol by its name.
+  #[allow(clippy::missing_transmute_annotations)]
   unsafe fn load(lookup: impl Fn(&str) -> std::result::Result<*mut c_void, String>) -> Result<Self> {
     let load_symbol = |name: &str| -> Result<*mut c_void> {
       lookup(name).map_err(|e| Error::new(error_code::COULDNOTFINDLIBRARYEXPORT, e))
@@ -353,10 +354,9 @@ pub struct Base {
   handle: Handle,
 }
 
-// Instances may be moved and shared between threads. The library is responsible for protecting
-// its own state (see the threadsafetyoption of the ACT class definition).
+// Instances may be moved between threads. They may only be shared between threads if the class is
+// declared with the strict threadsafetyoption in the ACT class definition.
 unsafe impl Send for Base {}
-unsafe impl Sync for Base {}
 
 impl Base {
   #[allow(dead_code)]
@@ -401,7 +401,7 @@ impl Base {
 
   /// Tells whether the instance is of class `T` or of a class derived from it.
   pub fn is<T: Class>(&self) -> bool {
-    self.class_type_id().map_or(false, |id| T::TYPE_IDS.contains(&id))
+    matches!(self.class_type_id(), Ok(id) if T::TYPE_IDS.contains(&id))
   }
 
   /// Returns another reference to the instance as class `T`, or `None` if it is not an instance of `T`.
@@ -726,12 +726,16 @@ impl Wrapper {
   /// Creates a wrapper that resolves the functions of the library through the address of its symbol lookup
   /// method, as returned by `get_symbol_lookup_method`. This is used to inject a component into another one.
   /// The library that provides the symbol lookup method has to stay loaded for as long as the wrapper is used.
-  pub fn from_symbol_lookup_method(symbol_lookup_method: *mut c_void) -> Result<Self> {
+  ///
+  /// # Safety
+  /// `symbol_lookup_method` must be the address of a valid symbol lookup method of a compatible library
+  /// (`int32 fn(const char*, void**)`), and that library must outlive the wrapper and all objects created from it.
+  pub unsafe fn from_symbol_lookup_method(symbol_lookup_method: *mut c_void) -> Result<Self> {
     if symbol_lookup_method.is_null() {
       return Err(Error::new(error_code::INVALIDPARAM, "the symbol lookup method is null"));
     }
     type SymbolLookup = unsafe extern "C" fn(*const c_char, *mut *mut c_void) -> i32;
-    let lookup: SymbolLookup = unsafe { mem::transmute(symbol_lookup_method) };
+    let lookup: SymbolLookup = mem::transmute::<*mut c_void, SymbolLookup>(symbol_lookup_method);
     let api = unsafe {
       Api::load(|name| {
         let cname = CString::new(name).map_err(|_| "symbol contains NUL".to_string())?;
@@ -750,6 +754,7 @@ impl Wrapper {
   }
 
   /// Checks that the loaded library is compatible with the version this binding was generated for.
+  #[allow(clippy::absurd_extreme_comparisons)]
   fn check_binary_version(&self) -> Result<()> {
     const BINDING_VERSION_MAJOR: u32 = 1;
     const BINDING_VERSION_MINOR: u32 = 0;
@@ -825,7 +830,11 @@ impl Wrapper {
   /// # Arguments
   /// * `name_space` - NameSpace of the injected component
   /// * `symbol_address_method` - Address of the SymbolAddressMethod of the injected component
-  pub fn inject_component(&self, name_space: &str, symbol_address_method: *mut c_void) -> Result<()> {
+  ///
+  /// # Safety
+  /// The library passes symbol_address_method on to callbacks or uses it as is: callback functions must follow the C ABI,
+  /// must not panic, and pointers must stay valid for as long as the library may use them.
+  pub unsafe fn inject_component(&self, name_space: &str, symbol_address_method: *mut c_void) -> Result<()> {
     let inner = &self.inner;
     let c_name_space = CString::new(name_space)
       .map_err(|_| Error::new(error_code::INVALIDPARAM, "the string parameter name_space contains a NUL byte"))?;

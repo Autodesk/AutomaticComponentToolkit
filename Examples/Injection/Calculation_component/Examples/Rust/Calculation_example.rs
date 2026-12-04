@@ -20,7 +20,7 @@ fn main() -> calculation::Result<()> {
     let numbers = numbers::Wrapper::new(&a[2])?;
     let (ma, mi, mc) = numbers.get_version()?;
     println!("Numbers version: {}.{}.{}", ma, mi, mc);
-    wrapper.inject_component("Numbers", numbers.get_symbol_lookup_method()?)?;
+    wrapper.inject_numbers(&numbers)?;
     let calc = wrapper.create_calculator()?;
     calc.enlist_variable(&numbers.create_variable(10.0)?)?;
     calc.enlist_variable(&numbers.create_variable(5.0)?)?;

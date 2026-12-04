@@ -30,7 +30,8 @@ fn main() -> Result<()> {
     println!("LibPrimes version: {}.{}.{}", a, b, c);
     let f = wrapper.create_factorization_calculator()?;
     f.set_value(735)?;
-    f.set_progress_callback(progress)?;
+    // SAFETY: the callback follows the C ABI and does not panic
+    unsafe { f.set_progress_callback(progress)? };
     // like the python example, the callback aborts once progress exceeds 50%. The result has to
     // agree with what the callback requested (an implementation might not report progress at all).
     match f.calculate() {
@@ -42,7 +43,7 @@ fn main() -> Result<()> {
         Ok(()) => assert!(!ABORT_REQUESTED.load(Ordering::SeqCst)),
     }
     // without abort the calculation completes
-    f.set_progress_callback(quiet)?;
+    unsafe { f.set_progress_callback(quiet)? };
     f.calculate()?;
     let factors = f.get_prime_factors()?;
     let text: Vec<String> = factors.iter().map(|p| { let (pr, m) = (p.prime, p.multiplicity); format!("{}^{}", pr, m) }).collect();

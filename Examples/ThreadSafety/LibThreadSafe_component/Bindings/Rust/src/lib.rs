@@ -239,6 +239,7 @@ struct Api {
 
 impl Api {
   /// Loads all functions using a function that resolves the address of a symbol by its name.
+  #[allow(clippy::missing_transmute_annotations)]
   unsafe fn load(lookup: impl Fn(&str) -> std::result::Result<*mut c_void, String>) -> Result<Self> {
     let load_symbol = |name: &str| -> Result<*mut c_void> {
       lookup(name).map_err(|e| Error::new(error_code::COULDNOTFINDLIBRARYEXPORT, e))
@@ -347,10 +348,9 @@ pub struct Base {
   handle: Handle,
 }
 
-// Instances may be moved and shared between threads. The library is responsible for protecting
-// its own state (see the threadsafetyoption of the ACT class definition).
+// Instances may be moved between threads. They may only be shared between threads if the class is
+// declared with the strict threadsafetyoption in the ACT class definition.
 unsafe impl Send for Base {}
-unsafe impl Sync for Base {}
 
 impl Base {
   #[allow(dead_code)]
@@ -395,7 +395,7 @@ impl Base {
 
   /// Tells whether the instance is of class `T` or of a class derived from it.
   pub fn is<T: Class>(&self) -> bool {
-    self.class_type_id().map_or(false, |id| T::TYPE_IDS.contains(&id))
+    matches!(self.class_type_id(), Ok(id) if T::TYPE_IDS.contains(&id))
   }
 
   /// Returns another reference to the instance as class `T`, or `None` if it is not an instance of `T`.
@@ -702,6 +702,8 @@ pub struct StrictStringReturner {
   parent: Base,
 }
 
+unsafe impl Sync for StrictStringReturner {}
+
 impl std::ops::Deref for StrictStringReturner {
   type Target = Base;
 
@@ -814,6 +816,7 @@ impl Wrapper {
   }
 
   /// Checks that the loaded library is compatible with the version this binding was generated for.
+  #[allow(clippy::absurd_extreme_comparisons)]
   fn check_binary_version(&self) -> Result<()> {
     const BINDING_VERSION_MAJOR: u32 = 1;
     const BINDING_VERSION_MINOR: u32 = 0;

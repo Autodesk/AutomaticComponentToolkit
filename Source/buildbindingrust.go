@@ -308,9 +308,7 @@ func buildRustExample(component ComponentDefinition, w LanguageWriter, crateName
 				rl(w, fmt.Sprintf("  println!(\"%s.version = {}.{}.{}\", major, minor, micro);", imported.BaseName))
 			}
 			if imported, ok := component.ImportedComponentDefinitions[namespace]; ok && len(imported.Global.SymbolLookupMethod) > 0 && len(component.Global.InjectionMethod) > 0 {
-				rl(w, "  wrapper")
-				rl(w, fmt.Sprintf("    .%s(\"%s\", %s.%s().expect(\"could not get the symbol lookup method\"))", rustSnakeCase(component.Global.InjectionMethod), namespace, lower, rustSnakeCase(imported.Global.SymbolLookupMethod)))
-				rl(w, "    .expect(\"could not inject the component\");")
+				rl(w, fmt.Sprintf("  wrapper.inject_%s(&%s).expect(\"could not inject the component\");", lower, lower))
 			}
 		}
 	} else {
@@ -852,7 +850,130 @@ func buildRustStructs(component ComponentDefinition, w LanguageWriter) error {
 		rl(w, fmt.Sprintf("// the size has to match the packed layout of the C ABI"))
 		rl(w, fmt.Sprintf("const _: () = assert!(std::mem::size_of::<%s>() == %d);", rustTypeName(s.Name), size))
 		rl(w, "")
+		if rustStructNeedsRaw(component, s.Name) {
+			if err := buildRustRawStruct(component, s, natural, w); err != nil {
+				return err
+			}
+		}
 	}
+	return nil
+}
+
+// rustStructNeedsRaw tells whether a struct contains enumerations (directly or through other structs). The library
+// may write any integer into an enumeration member, which is not a valid value of a Rust enum. Such structs are
+// received into a twin with integer members, whose values are checked on conversion.
+func rustStructNeedsRaw(component ComponentDefinition, name string) bool {
+	for _, s := range component.Structs {
+		if s.Name != name {
+			continue
+		}
+		for _, m := range s.Members {
+			if m.Type == "enum" || (m.Type == "struct" && m.Class != name && rustStructNeedsRaw(component, m.Class)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func rustRawStructName(name string) string {
+	return "Raw" + rustTypeName(name)
+}
+
+// rustCheckedExpr builds the expression converting the (possibly nested array of) raw value to the checked one.
+func rustCheckedExpr(component ComponentDefinition, m ComponentDefinitionMember, value string) string {
+	rows, cols := m.Rows, m.Columns
+	if rows == 0 {
+		rows = 1
+	}
+	if cols == 0 {
+		cols = 1
+	}
+	convert := func(v string) string {
+		switch {
+		case m.Type == "enum":
+			return fmt.Sprintf("%s::from_raw(%s)?", rustTypeName(m.Class), v)
+		case m.Type == "struct" && rustStructNeedsRaw(component, m.Class):
+			return fmt.Sprintf("%s.into_checked()?", v)
+		}
+		return v
+	}
+	rowsOf := func(v string) string {
+		if rows == 1 {
+			return convert(v)
+		}
+		return fmt.Sprintf("{ let row = %s; let mut out = Vec::with_capacity(%d); for item in row { out.push(%s); } out.try_into().map_err(|_| Error::new(INVALID_CAST, \"array size\"))? }", v, rows, convert("item"))
+	}
+	if cols == 1 {
+		return rowsOf(value)
+	}
+	return fmt.Sprintf("{ let columns = %s; let mut out = Vec::with_capacity(%d); for column in columns { out.push(%s); } out.try_into().map_err(|_| Error::new(INVALID_CAST, \"array size\"))? }", value, cols, rowsOf("column"))
+}
+
+func buildRustRawStruct(component ComponentDefinition, s ComponentDefinitionStruct, natural bool, w LanguageWriter) error {
+	name := rustTypeName(s.Name)
+	raw := rustRawStructName(s.Name)
+	invalidCast := rustErrorConst(component, "INVALIDCAST", 3)
+	rl(w, fmt.Sprintf("/// %s as written by the library: enumerations are plain integers until they are checked.", name))
+	rl(w, "#[doc(hidden)]")
+	if natural {
+		rl(w, "#[repr(C)]")
+	} else {
+		rl(w, "#[repr(C, packed)]")
+	}
+	rl(w, "#[derive(Copy, Clone)]")
+	rl(w, fmt.Sprintf("pub struct %s {", raw))
+	for _, m := range s.Members {
+		member := m
+		var memberType string
+		switch {
+		case m.Type == "enum":
+			member.Type = "int32"
+			t, err := rustStructMemberType(member)
+			if err != nil {
+				return err
+			}
+			memberType = t
+		case m.Type == "struct" && rustStructNeedsRaw(component, m.Class):
+			member.Class = "Raw" + m.Class
+			t, err := rustStructMemberType(member)
+			if err != nil {
+				return err
+			}
+			memberType = t
+		default:
+			t, err := rustStructMemberType(m)
+			if err != nil {
+				return err
+			}
+			memberType = t
+		}
+		rl(w, fmt.Sprintf("  pub %s: %s,", rustSnakeCase(m.Name), memberType))
+	}
+	rl(w, "}")
+	rl(w, "")
+	rl(w, fmt.Sprintf("impl %s {", raw))
+	rl(w, "  #[allow(dead_code)]")
+	rl(w, fmt.Sprintf("  fn into_checked(self) -> Result<%s> {", name))
+	hasArray := false
+	for _, m := range s.Members {
+		if m.Rows > 1 || m.Columns > 1 {
+			hasArray = true
+		}
+	}
+	if hasArray {
+		rl(w, "    #[allow(non_snake_case)]")
+		rl(w, fmt.Sprintf("    let INVALID_CAST = %s;", invalidCast))
+	}
+	rl(w, fmt.Sprintf("    Ok(%s {", name))
+	for _, m := range s.Members {
+		field := rustSnakeCase(m.Name)
+		rl(w, fmt.Sprintf("      %s: %s,", field, rustCheckedExpr(component, m, "self."+field)))
+	}
+	rl(w, "    })")
+	rl(w, "  }")
+	rl(w, "}")
+	rl(w, "")
 	return nil
 }
 
@@ -931,6 +1052,7 @@ func buildRustApi(component ComponentDefinition, w LanguageWriter) error {
 	rl(w, "")
 	rl(w, "impl Api {")
 	rl(w, "  /// Loads all functions using a function that resolves the address of a symbol by its name.")
+	rl(w, "  #[allow(clippy::missing_transmute_annotations)]")
 	rl(w, "  unsafe fn load(lookup: impl Fn(&str) -> std::result::Result<*mut c_void, String>) -> Result<Self> {")
 	rl(w, "    let load_symbol = |name: &str| -> Result<*mut c_void> {")
 	rl(w, fmt.Sprintf("      lookup(name).map_err(|e| Error::new(%s, e))", rustErrorConst(component, "COULDNOTFINDLIBRARYEXPORT", 7)))
@@ -1184,10 +1306,12 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		rl(w, "  handle: Handle,")
 		rl(w, "}")
 		rl(w, "")
-		rl(w, "// Instances may be moved and shared between threads. The library is responsible for protecting")
-		rl(w, "// its own state (see the threadsafetyoption of the ACT class definition).")
+		rl(w, "// Instances may be moved between threads. They may only be shared between threads if the class is")
+		rl(w, "// declared with the strict threadsafetyoption in the ACT class definition.")
 		rl(w, fmt.Sprintf("unsafe impl Send for %s {}", className))
-		rl(w, fmt.Sprintf("unsafe impl Sync for %s {}", className))
+		if component.isMultiThreadedEnv() && component.getRealThreadSafetyOption(&class) == eThreadSafetyStrict {
+			rl(w, fmt.Sprintf("unsafe impl Sync for %s {}", className))
+		}
 		rl(w, "")
 		rl(w, fmt.Sprintf("impl %s {", className))
 		rl(w, "  #[allow(dead_code)]")
@@ -1210,6 +1334,10 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		rl(w, fmt.Sprintf("  parent: %s,", parent))
 		rl(w, "}")
 		rl(w, "")
+		if component.isMultiThreadedEnv() && component.getRealThreadSafetyOption(&class) == eThreadSafetyStrict {
+			rl(w, fmt.Sprintf("unsafe impl Sync for %s {}", className))
+			rl(w, "")
+		}
 		rl(w, fmt.Sprintf("impl std::ops::Deref for %s {", className))
 		rl(w, fmt.Sprintf("  type Target = %s;", parent))
 		rl(w, "")
@@ -1237,7 +1365,7 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 			rl(w, "")
 			rl(w, "  /// Tells whether the instance is of class `T` or of a class derived from it.")
 			rl(w, "  pub fn is<T: Class>(&self) -> bool {")
-			rl(w, "    self.class_type_id().map_or(false, |id| T::TYPE_IDS.contains(&id))")
+			rl(w, "    matches!(self.class_type_id(), Ok(id) if T::TYPE_IDS.contains(&id))")
 			rl(w, "  }")
 			if acquireMethod, ok := findRustGlobalMethod(component, component.Global.AcquireMethod); ok {
 				exportName := GetCExportName(component.NameSpace, "Wrapper", acquireMethod, true)
@@ -1382,12 +1510,16 @@ func buildRustWrapper(component ComponentDefinition, w LanguageWriter) error {
 		rl(w, "  /// Creates a wrapper that resolves the functions of the library through the address of its symbol lookup")
 		rl(w, "  /// method, as returned by `get_symbol_lookup_method`. This is used to inject a component into another one.")
 		rl(w, "  /// The library that provides the symbol lookup method has to stay loaded for as long as the wrapper is used.")
-		rl(w, "  pub fn from_symbol_lookup_method(symbol_lookup_method: *mut c_void) -> Result<Self> {")
+		rl(w, "  ///")
+		rl(w, "  /// # Safety")
+		rl(w, "  /// `symbol_lookup_method` must be the address of a valid symbol lookup method of a compatible library")
+		rl(w, "  /// (`int32 fn(const char*, void**)`), and that library must outlive the wrapper and all objects created from it.")
+		rl(w, "  pub unsafe fn from_symbol_lookup_method(symbol_lookup_method: *mut c_void) -> Result<Self> {")
 		rl(w, "    if symbol_lookup_method.is_null() {")
 		rl(w, fmt.Sprintf("      return Err(Error::new(%s, \"the symbol lookup method is null\"));", rustErrorConst(component, "INVALIDPARAM", 2)))
 		rl(w, "    }")
 		rl(w, "    type SymbolLookup = unsafe extern \"C\" fn(*const c_char, *mut *mut c_void) -> i32;")
-		rl(w, "    let lookup: SymbolLookup = unsafe { mem::transmute(symbol_lookup_method) };")
+		rl(w, "    let lookup: SymbolLookup = mem::transmute::<*mut c_void, SymbolLookup>(symbol_lookup_method);")
 		rl(w, "    let api = unsafe {")
 		rl(w, "      Api::load(|name| {")
 		rl(w, "        let cname = CString::new(name).map_err(|_| \"symbol contains NUL\".to_string())?;")
@@ -1410,6 +1542,7 @@ func buildRustWrapper(component ComponentDefinition, w LanguageWriter) error {
 	if len(component.Global.VersionMethod) > 0 {
 		rl(w, "")
 		rl(w, "  /// Checks that the loaded library is compatible with the version this binding was generated for.")
+		rl(w, "  #[allow(clippy::absurd_extreme_comparisons)]")
 		rl(w, "  fn check_binary_version(&self) -> Result<()> {")
 		rl(w, fmt.Sprintf("    const BINDING_VERSION_MAJOR: u32 = %d;", majorVersion(component.Version)))
 		rl(w, fmt.Sprintf("    const BINDING_VERSION_MINOR: u32 = %d;", minorVersion(component.Version)))
@@ -1425,6 +1558,24 @@ func buildRustWrapper(component ComponentDefinition, w LanguageWriter) error {
 		err := writeRustMethod(component, method, w, "Wrapper", true)
 		if err != nil {
 			return err
+		}
+	}
+	if len(component.Global.InjectionMethod) > 0 && len(component.ImportComponents) > 0 {
+		for _, namespace := range rustImportedNamespaces(component) {
+			imported, ok := component.ImportedComponentDefinitions[namespace]
+			if !ok || len(imported.Global.SymbolLookupMethod) == 0 {
+				continue
+			}
+			lower := strings.ToLower(namespace)
+			rl(w, "")
+			rl(w, fmt.Sprintf("  /// Injects the component %s. The wrapper is kept alive for as long as this wrapper is used.", namespace))
+			rl(w, fmt.Sprintf("  pub fn inject_%s(&self, component: &%s::Wrapper) -> Result<()> {", lower, lower))
+			rl(w, fmt.Sprintf("    let lookup = component.%s()?;", rustSnakeCase(imported.Global.SymbolLookupMethod)))
+			rl(w, "    // the lookup method comes from a live wrapper, which is stored below")
+			rl(w, fmt.Sprintf("    unsafe { self.%s(\"%s\", lookup)? };", rustSnakeCase(component.Global.InjectionMethod), namespace))
+			rl(w, fmt.Sprintf("    *self.inner.imported_%s.lock().unwrap_or_else(|e| e.into_inner()) = Some(component.clone());", lower))
+			rl(w, "    Ok(())")
+			rl(w, "  }")
 		}
 	}
 	rl(w, "}")
@@ -1452,6 +1603,7 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 	var initCallArgs []string
 	var initLines []string
 	var postLines []string
+	var rawParams []string
 	var returnTypes []string
 	var returnValues []string
 	var inDocs []string
@@ -1471,6 +1623,9 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 			switch param.ParamType {
 			case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "bool", "single", "double", "pointer":
 				tp, _ := rustBasicType(param.ParamType)
+				if param.ParamType == "pointer" {
+					rawParams = append(rawParams, name)
+				}
 				parameters = append(parameters, fmt.Sprintf("%s: %s", name, tp))
 				callArgs = append(callArgs, name)
 				initCallArgs = append(initCallArgs, name)
@@ -1509,6 +1664,7 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 				callArgs = append(callArgs, fmt.Sprintf("%s.map_or(ptr::null_mut(), |c| c.handle())", name))
 				initCallArgs = append(initCallArgs, fmt.Sprintf("%s.map_or(ptr::null_mut(), |c| c.handle())", name))
 			case "functiontype":
+				rawParams = append(rawParams, name)
 				parameters = append(parameters, fmt.Sprintf("%s: %s", name, class))
 				callArgs = append(callArgs, name)
 				initCallArgs = append(initCallArgs, name)
@@ -1533,11 +1689,20 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 				returnTypes = append(returnTypes, class)
 				returnValues = append(returnValues, fmt.Sprintf("%s::from_raw(%s)?", class, name))
 			case "struct":
-				declarations = append(declarations, fmt.Sprintf("let mut %s: %s = unsafe { mem::zeroed() };", name, class))
-				callArgs = append(callArgs, fmt.Sprintf("&mut %s", name))
-				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", name))
-				returnTypes = append(returnTypes, class)
-				returnValues = append(returnValues, name)
+				if rustStructNeedsRaw(component, param.ParamClass) {
+					raw := rustRawStructName(param.ParamClass)
+					declarations = append(declarations, fmt.Sprintf("let mut %s: %s = unsafe { mem::zeroed() };", name, raw))
+					callArgs = append(callArgs, fmt.Sprintf("(&mut %s as *mut %s).cast::<%s>()", name, raw, class))
+					initCallArgs = append(initCallArgs, fmt.Sprintf("(&mut %s as *mut %s).cast::<%s>()", name, raw, class))
+					returnTypes = append(returnTypes, class)
+					returnValues = append(returnValues, fmt.Sprintf("%s.into_checked()?", name))
+				} else {
+					declarations = append(declarations, fmt.Sprintf("let mut %s: %s = unsafe { mem::zeroed() };", name, class))
+					callArgs = append(callArgs, fmt.Sprintf("&mut %s", name))
+					initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", name))
+					returnTypes = append(returnTypes, class)
+					returnValues = append(returnValues, name)
+				}
 			case "string":
 				requiresInitCall = true
 				declarations = append(declarations, fmt.Sprintf("let mut needed_%s: u32 = 0;", name))
@@ -1550,6 +1715,7 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 				returnValues = append(returnValues, fmt.Sprintf("string_from_buffer(&buffer_%s, filled_%s)", name, name))
 			case "basicarray", "structarray":
 				var elementType, zero string
+				bufferType, bufferPtr, resultExpr := "", "", ""
 				if param.ParamType == "basicarray" {
 					tp, err := rustBasicType(class)
 					if err != nil {
@@ -1563,16 +1729,24 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 				} else {
 					elementType = class
 					zero = "unsafe { mem::zeroed() }"
+					if rustStructNeedsRaw(component, param.ParamClass) {
+						bufferType = rustRawStructName(param.ParamClass)
+						bufferPtr = fmt.Sprintf(".cast::<%s>()", class)
+						resultExpr = fmt.Sprintf(".into_iter().map(%s::into_checked).collect::<Result<Vec<_>>>()?", bufferType)
+					}
+				}
+				if bufferType == "" {
+					bufferType = elementType
 				}
 				requiresInitCall = true
 				declarations = append(declarations, fmt.Sprintf("let mut needed_%s: u64 = 0;", name))
-				declarations = append(declarations, fmt.Sprintf("let mut buffer_%s: Vec<%s> = Vec::new();", name, elementType))
+				declarations = append(declarations, fmt.Sprintf("let mut buffer_%s: Vec<%s> = Vec::new();", name, bufferType))
 				initCallArgs = append(initCallArgs, fmt.Sprintf("0, &mut needed_%s, ptr::null_mut()", name))
 				initLines = append(initLines, fmt.Sprintf("buffer_%s.resize(needed_%s as usize, %s);", name, name, zero))
-				callArgs = append(callArgs, fmt.Sprintf("buffer_%s.len() as u64, &mut needed_%s, buffer_%s.as_mut_ptr()", name, name, name))
+				callArgs = append(callArgs, fmt.Sprintf("buffer_%s.len() as u64, &mut needed_%s, buffer_%s.as_mut_ptr()%s", name, name, name, bufferPtr))
 				postLines = append(postLines, fmt.Sprintf("buffer_%s.truncate(needed_%s as usize);", name, name))
 				returnTypes = append(returnTypes, fmt.Sprintf("Vec<%s>", elementType))
-				returnValues = append(returnValues, fmt.Sprintf("buffer_%s", name))
+				returnValues = append(returnValues, fmt.Sprintf("buffer_%s%s", name, resultExpr))
 			case "class":
 				declarations = append(declarations, fmt.Sprintf("let mut %s: Handle = ptr::null_mut();", name))
 				callArgs = append(callArgs, fmt.Sprintf("&mut %s", name))
@@ -1594,6 +1768,11 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 		}
 	}
 
+	isUnsafe := false
+	unsafeDocs := false
+	if len(rawParams) > 0 {
+		isUnsafe = true
+	}
 	if isGlobal && len(method.MethodName) > 0 && method.MethodName == component.Global.InjectionMethod && len(component.ImportComponents) > 0 {
 		namespaceParam, symbolParam := "", ""
 		for _, p := range method.Params {
@@ -1614,12 +1793,13 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 				postLines = append(postLines, "    if slot.is_some() {")
 				postLines = append(postLines, fmt.Sprintf("      return Err(Error::new(%s, \"the component %s has already been injected\"));", couldNotLoad, namespace))
 				postLines = append(postLines, "    }")
-				postLines = append(postLines, fmt.Sprintf("    *slot = Some(%s::Wrapper::from_symbol_lookup_method(%s)?);", lower, symbolParam))
+				postLines = append(postLines, fmt.Sprintf("    *slot = Some(unsafe { %s::Wrapper::from_symbol_lookup_method(%s) }?);", lower, symbolParam))
 				postLines = append(postLines, "  }")
 			}
 			postLines = append(postLines, fmt.Sprintf("  _ => return Err(Error::new(%s, format!(\"unknown namespace {}\", %s))),", couldNotLoad, namespaceParam))
 			postLines = append(postLines, "}")
-			inDocs = append(inDocs, "/// The library providing the symbol lookup method has to stay loaded for as long as this wrapper is used.")
+			isUnsafe = true
+			unsafeDocs = true
 		}
 	}
 
@@ -1631,6 +1811,9 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 	case 1:
 		returnType = returnTypes[0]
 		returnExpr = fmt.Sprintf("Ok(%s)", returnValues[0])
+		if v := returnValues[0]; strings.HasSuffix(v, "?") && strings.Count(v, "?") == 1 {
+			returnExpr = strings.TrimSuffix(v, "?")
+		}
 	default:
 		returnType = fmt.Sprintf("(%s)", strings.Join(returnTypes, ", "))
 		returnExpr = fmt.Sprintf("Ok((%s))", strings.Join(returnValues, ", "))
@@ -1657,12 +1840,32 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 		}
 	}
 
+	if unsafeDocs {
+		rl(w, "  ///")
+		rl(w, "  /// # Safety")
+		rl(w, "  /// The symbol lookup method must be valid for the imported component, and its library must stay loaded")
+		rl(w, "  /// for as long as this wrapper is used. Prefer the safe `inject_*` functions.")
+	} else if len(rawParams) > 0 {
+		rl(w, "  ///")
+		rl(w, "  /// # Safety")
+		rl(w, fmt.Sprintf("  /// The library passes %s on to callbacks or uses it as is: callback functions must follow the C ABI,", strings.Join(rawParams, ", ")))
+		rl(w, "  /// must not panic, and pointers must stay valid for as long as the library may use them.")
+	}
+
 	// Signature
 	signature := "&self"
 	if len(parameters) > 0 {
 		signature += ", " + strings.Join(parameters, ", ")
 	}
-	rl(w, fmt.Sprintf("  pub fn %s(%s) -> Result<%s> {", rustSnakeCase(method.MethodName), signature, returnType))
+	switch rustSnakeCase(method.MethodName) {
+	case "clone", "default", "drop", "next", "from_str", "add", "sub", "mul", "div", "neg", "not", "eq", "cmp", "hash":
+		rl(w, "  #[allow(clippy::should_implement_trait)]")
+	}
+	unsafeKeyword := ""
+	if isUnsafe {
+		unsafeKeyword = "unsafe "
+	}
+	rl(w, fmt.Sprintf("  pub %sfn %s(%s) -> Result<%s> {", unsafeKeyword, rustSnakeCase(method.MethodName), signature, returnType))
 
 	handleExpr := "ptr::null_mut()"
 	if isGlobal {
