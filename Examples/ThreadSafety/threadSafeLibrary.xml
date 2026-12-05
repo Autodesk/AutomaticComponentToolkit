@@ -8,6 +8,7 @@
 	
 	<bindings>
 		<binding language="CppDynamic" indentation="tabs" />
+		<binding language="Rust" indentation="2spaces" />
 	</bindings>
 	<implementations>
 		<implementation language="Cpp" indentation="tabs"/>

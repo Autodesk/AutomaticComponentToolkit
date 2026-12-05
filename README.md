@@ -21,7 +21,7 @@ __Not using ACT for any of these purposes will either make you one of those thre
 
 ### Interface Description Language (IDL)
 The IDL file defines the types and functions of your API and serves as the source for the automatically generated Code.
-The exact schema of the IDL and explanation of each element is described in [Documentation/IDL.md](Documentation/IDL.md).
+The exact schema of the IDL and explanation of each element is described in [Documentation/IDL.md](Documentation/IDL.md). Notes on the Rust bindings are in [Documentation/Rust.md](Documentation/Rust.md).
 
 ### Thin C89-API
 A thin C89-API is a C header file that declares all functions, structs, enums and constants exported by your software component. The C89-API unambiguously defines the binary interface (ABI) of the component.
@@ -53,7 +53,7 @@ Alternatively to 1) build ACT from source ([master](../../tree/master) for a rel
 <br/>`Build\build.bat` on Windows or <br/>`Build\build.sh` on Unix
 
 ## Language Support
-ACT supports generation of bindings or implementation stubs for C++, C, Pascal, Golang, NodeJS and Python3. However, not all features of the IDL are yet supported by the individual binding or implementation language:
+ACT supports generation of bindings or implementation stubs for C++, C, Pascal, Golang, NodeJS, Python3 and Rust. However, not all features of the IDL are yet supported by the individual binding or implementation language:
   
 #### Feature Matrix: Bindings
 | Binding         |         Status                                             | Operating Systems |   class   |  scalar type  |     struct    |  enumeration  |     string    | basicarray | structarray | Callbacks | Error Message Propagation | Injection | API Documentation |
@@ -68,6 +68,7 @@ ACT supports generation of bindings or implementation stubs for C++, C, Pascal, 
 | NodeJS          | ![](Documentation/images/O.png) partial support            | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |     ?    |      ?      |     -     |         +        | - | - |
 | C#              | ![](Documentation/images/O.png) experimental               | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |      -     |      -      |     -     |         +        | - | - |
 | Java            | ![](Documentation/images/Tick.png) experimental            | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |    in,out  |    in,out   |    in     |         +        | + | - |
+| Rust            | ![](Documentation/images/O.png) experimental (tested on MacOS and Linux)  | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | + |
 | PHP             | ![](Documentation/images/X.png) not implemented            | Win, Linux, MacOS | -         | -             |       -       |       -       |      -        |       -    |      -      |     -     |         -        | - | - |
 
 #### Feature Matrix: Implementation Stubs
