@@ -90,6 +90,7 @@ def main():
         "-sEXCEPTION_CATCHING_ALLOWED=['*']",
         "-sASSERTIONS=1",
         "--no-entry",
+        "--emit-tsd", str(build_dir / f"{wasm_base}.d.ts"),
     ]
 
     cmd = [str(emxx)] + compile_flags + ["-o", str(target_js)]
@@ -112,6 +113,9 @@ def main():
 
     shutil.copy2(built_js, out_js)
     shutil.copy2(built_wasm, out_wasm)
+    built_dts = build_dir / f"{wasm_base}.d.ts"
+    if built_dts.exists():
+        shutil.copy2(built_dts, script_dir / built_dts.name)   # TypeScript declarations
 
     try:
         shutil.rmtree(build_dir)

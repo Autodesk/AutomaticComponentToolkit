@@ -1221,7 +1221,28 @@ func BuildWASMExampleMJS(componentdefinition ComponentDefinition, w LanguageWrit
 	w.Writeln("const { Major, Minor, Micro } = wrapper.%s();", versionFunc)
 	w.Writeln("console.log('%s version: ' + Major + '.' + Minor + '.' + Micro);", NameSpace)
 	w.Writeln("")
-	w.Writeln("// TODO: add component-specific demo calls here")
+	w.Writeln("")
+	w.Writeln("// 64 bit integers and pointers are exchanged as BigInt (for example 42n).")
+	w.Writeln("// Objects returned by the library are handles to C++ objects: call .delete() when you are done with them.")
+	w.Writeln("// C++ exceptions surface as JavaScript errors, the library's error message is in e.message.")
+
+	// Demonstrate object creation, error handling and cleanup with the first factory method of the library
+	for _, method := range componentdefinition.Global.Methods {
+		if len(method.Params) == 1 && method.Params[0].ParamPass == "return" && method.Params[0].ParamType == "class" {
+			w.Writeln("")
+			w.Writeln("let instance = null;")
+			w.Writeln("try {")
+			w.Writeln("\tinstance = wrapper.%s();", method.MethodName)
+			w.Writeln("\tconsole.log('Created an instance with %s');", method.MethodName)
+			w.Writeln("\t// call methods of the instance here")
+			w.Writeln("} catch (e) {")
+			w.Writeln("\tconsole.error('%s failed: ' + e.message);", method.MethodName)
+			w.Writeln("} finally {")
+			w.Writeln("\tif (instance) instance.delete();")
+			w.Writeln("}")
+			break
+		}
+	}
 	return nil
 }
 
@@ -1318,6 +1339,7 @@ def main():
         "-sEXCEPTION_CATCHING_ALLOWED=['*']",
         "-sASSERTIONS=1",
         "--no-entry",
+        "--emit-tsd", str(build_dir / f"{wasm_base}.d.ts"),
     ]
 
     cmd = [str(emxx)] + compile_flags + ["-o", str(target_js)]
@@ -1340,6 +1362,9 @@ def main():
 
     shutil.copy2(built_js, out_js)
     shutil.copy2(built_wasm, out_wasm)
+    built_dts = build_dir / f"{wasm_base}.d.ts"
+    if built_dts.exists():
+        shutil.copy2(built_dts, script_dir / built_dts.name)   # TypeScript declarations
 
     try:
         shutil.rmtree(build_dir)

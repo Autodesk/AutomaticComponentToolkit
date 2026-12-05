@@ -27,4 +27,18 @@ const wrapper = new mod.CWrapper();
 const { Major, Minor, Micro } = wrapper.GetVersion();
 console.log('RTTI version: ' + Major + '.' + Minor + '.' + Micro);
 
-// TODO: add component-specific demo calls here
+
+// 64 bit integers and pointers are exchanged as BigInt (for example 42n).
+// Objects returned by the library are handles to C++ objects: call .delete() when you are done with them.
+// C++ exceptions surface as JavaScript errors, the library's error message is in e.message.
+
+let instance = null;
+try {
+	instance = wrapper.CreateZoo();
+	console.log('Created an instance with CreateZoo');
+	// call methods of the instance here
+} catch (e) {
+	console.error('CreateZoo failed: ' + e.message);
+} finally {
+	if (instance) instance.delete();
+}
