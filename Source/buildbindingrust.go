@@ -228,6 +228,7 @@ func buildRustCargo(component ComponentDefinition, w LanguageWriter) {
 	rl(w, fmt.Sprintf("name = \"%s\"", strings.ToLower(component.NameSpace)))
 	rl(w, fmt.Sprintf("version = \"%s\"", component.Version))
 	rl(w, "edition = \"2021\"")
+	rl(w, fmt.Sprintf("description = \"Rust bindings of %s\"", strings.ReplaceAll(component.LibraryName, "\"", "'")))
 	if len(component.ImportComponents) > 0 {
 		rl(w, "")
 		rl(w, "[dependencies]")
@@ -319,7 +320,7 @@ func buildRustExample(component ComponentDefinition, w LanguageWriter, crateName
 	return nil
 }
 
-const rustDynlibTemplate = `use std::ffi::{CStr, CString};
+const rustDynlibTemplate = `use std::ffi::CString;
 use std::fmt;
 use std::mem;
 use std::os::raw::{c_char, c_void};
@@ -329,6 +330,7 @@ use std::sync::Arc;
 #[cfg(unix)]
 mod dynlib {
   use super::*;
+  use std::ffi::CStr;
   type DynResult<T> = std::result::Result<T, String>;
   #[link(name = "dl")]
   extern "C" {
@@ -619,7 +621,7 @@ func buildRustBinding(component ComponentDefinition, w LanguageWriter) error {
 	for _, line := range strings.Split(rustDynlibTemplate, "\n") {
 		rl(w, line)
 	}
-	if len(component.ImportComponents) > 0 {
+	if len(component.ImportComponents) > 0 || len(component.Functions) > 0 {
 		rl(w, "use std::sync::Mutex;")
 		rl(w, "")
 	}
@@ -1072,6 +1074,11 @@ func buildRustApi(component ComponentDefinition, w LanguageWriter) error {
 	rl(w, "struct Inner {")
 	rl(w, "  api: Api,")
 	rl(w, "  _lib: Option<Library>,")
+	if len(component.Functions) > 0 {
+		rl(w, "  /// closures registered as callbacks, kept alive for as long as the library is in use")
+		rl(w, "  #[allow(dead_code, clippy::type_complexity)]")
+		rl(w, "  callbacks: Mutex<std::collections::HashMap<(usize, &'static str), std::boxed::Box<dyn std::any::Any + Send>>>,")
+	}
 	for _, namespace := range rustImportedNamespaces(component) {
 		rl(w, fmt.Sprintf("  imported_%s: Mutex<Option<%s::Wrapper>>,", strings.ToLower(namespace), strings.ToLower(namespace)))
 	}
@@ -1086,6 +1093,9 @@ func buildRustApi(component ComponentDefinition, w LanguageWriter) error {
 	rl(w, "    Arc::new(Self {")
 	rl(w, "      api,")
 	rl(w, "      _lib: lib,")
+	if len(component.Functions) > 0 {
+		rl(w, "      callbacks: Mutex::new(std::collections::HashMap::new()),")
+	}
 	for _, namespace := range rustImportedNamespaces(component) {
 		rl(w, fmt.Sprintf("      imported_%s: Mutex::new(None),", strings.ToLower(namespace)))
 	}
@@ -1593,7 +1603,191 @@ func rustWrapHandle(paramClass string, handle string) string {
 }
 
 // writeRustMethod writes the safe wrapper of a method of the C ABI.
+// rustCallbackSpec describes how the library calls a function type and how that call is passed on to a Rust closure.
+type rustCallbackSpec struct {
+	cParams       []string // parameters of the extern "C" trampoline
+	closureArgs   []string // types of the arguments of the closure
+	closureNames  []string // names of the arguments of the closure
+	conversions   []string // statements that build the closure arguments from the C parameters
+	callArgs      []string // expressions passed to the closure
+	returnTypes   []string // types the closure returns
+	outPointers   []string // C parameters the returned values are written to
+	outEnums      []string // class of the enumeration of an output, or an empty string
+	userDataName  string
+	usesClassArgs bool
+}
+
+// rustCallbackSpecFor maps a function type to a closure. Function types that carry something that cannot be
+// expressed safely (arrays or strings returned to the library, structs, several untyped pointers) are not supported,
+// as are function types without a pointer for user data, because a closure needs somewhere to be passed through.
+func rustCallbackSpecFor(component ComponentDefinition, functiontype ComponentDefinitionFunctionType) (rustCallbackSpec, bool) {
+	spec := rustCallbackSpec{}
+	_, hasAcquire := findRustGlobalMethod(component, component.Global.AcquireMethod)
+	for _, p := range functiontype.Params {
+		name := rustSnakeCase(p.ParamName)
+		class := rustTypeName(p.ParamClass)
+		if _, _, imported := rustImportedClass(p.ParamClass); imported {
+			return spec, false
+		}
+		switch p.ParamPass {
+		case "in":
+			switch p.ParamType {
+			case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "bool", "single", "double":
+				tp, _ := rustBasicType(p.ParamType)
+				spec.cParams = append(spec.cParams, fmt.Sprintf("%s: %s", name, tp))
+				spec.closureArgs = append(spec.closureArgs, tp)
+				spec.closureNames = append(spec.closureNames, name)
+				spec.callArgs = append(spec.callArgs, name)
+			case "enum":
+				spec.cParams = append(spec.cParams, fmt.Sprintf("%s: i32", name))
+				spec.closureArgs = append(spec.closureArgs, class)
+				spec.closureNames = append(spec.closureNames, name)
+				spec.conversions = append(spec.conversions, fmt.Sprintf("let %s = match %s::from_raw(%s) { Ok(value) => value, Err(_) => return };", name, class, name))
+				spec.callArgs = append(spec.callArgs, name)
+			case "string":
+				spec.cParams = append(spec.cParams, fmt.Sprintf("%s: *const c_char", name))
+				spec.closureArgs = append(spec.closureArgs, "&str")
+				spec.closureNames = append(spec.closureNames, name)
+				spec.conversions = append(spec.conversions, fmt.Sprintf("let %s = if %s.is_null() { std::borrow::Cow::Borrowed(\"\") } else { std::ffi::CStr::from_ptr(%s).to_string_lossy() };", name, name, name))
+				spec.callArgs = append(spec.callArgs, "&"+name)
+			case "class":
+				if !hasAcquire {
+					return spec, false
+				}
+				spec.usesClassArgs = true
+				spec.cParams = append(spec.cParams, fmt.Sprintf("%s: Handle", name))
+				spec.closureArgs = append(spec.closureArgs, "&"+class)
+				spec.closureNames = append(spec.closureNames, name)
+				spec.conversions = append(spec.conversions, fmt.Sprintf("let %s = match %s::from_borrowed(&cb_wrapper, %s) { Ok(value) => value, Err(_) => return };", name, class, name))
+				spec.callArgs = append(spec.callArgs, "&"+name)
+			case "basicarray":
+				tp, err := rustBasicType(p.ParamClass)
+				if err != nil || p.ParamClass == "pointer" {
+					return spec, false
+				}
+				spec.cParams = append(spec.cParams, fmt.Sprintf("%s_size: u64", name), fmt.Sprintf("%s_data: *const %s", name, tp))
+				spec.closureArgs = append(spec.closureArgs, "&["+tp+"]")
+				spec.closureNames = append(spec.closureNames, name)
+				spec.conversions = append(spec.conversions, fmt.Sprintf("let %s: &[%s] = if %s_data.is_null() || %s_size == 0 { &[] } else { std::slice::from_raw_parts(%s_data, %s_size as usize) };", name, tp, name, name, name, name))
+				spec.callArgs = append(spec.callArgs, name)
+			case "pointer":
+				if spec.userDataName != "" {
+					return spec, false
+				}
+				spec.userDataName = name
+				spec.cParams = append(spec.cParams, fmt.Sprintf("%s: *mut c_void", name))
+			default:
+				return spec, false
+			}
+		case "out", "return":
+			switch p.ParamType {
+			case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "bool", "single", "double":
+				tp, _ := rustBasicType(p.ParamType)
+				spec.cParams = append(spec.cParams, fmt.Sprintf("%s: *mut %s", name, tp))
+				spec.returnTypes = append(spec.returnTypes, tp)
+				spec.outPointers = append(spec.outPointers, name)
+				spec.outEnums = append(spec.outEnums, "")
+			case "enum":
+				spec.cParams = append(spec.cParams, fmt.Sprintf("%s: *mut i32", name))
+				spec.returnTypes = append(spec.returnTypes, class)
+				spec.outPointers = append(spec.outPointers, name)
+				spec.outEnums = append(spec.outEnums, class)
+			default:
+				return spec, false
+			}
+		default:
+			return spec, false
+		}
+	}
+	return spec, spec.userDataName != ""
+}
+
+// rustClosureType is the type of the closure for a function type, without the bounds.
+func (spec rustCallbackSpec) closureType() string {
+	result := fmt.Sprintf("FnMut(%s)", strings.Join(spec.closureArgs, ", "))
+	switch len(spec.returnTypes) {
+	case 0:
+	case 1:
+		result += " -> " + spec.returnTypes[0]
+	default:
+		result += fmt.Sprintf(" -> (%s)", strings.Join(spec.returnTypes, ", "))
+	}
+	return result
+}
+
+// rustCallbackMethodSpecs returns the specifications of the function type parameters of a method when the method can
+// be offered with closures: it needs at least one function type and one pointer for user data, which is handed to
+// every callback of the method.
+func rustCallbackMethodSpecs(component ComponentDefinition, method ComponentDefinitionMethod) (map[string]rustCallbackSpec, string, bool) {
+	specs := map[string]rustCallbackSpec{}
+	userData := ""
+	for _, p := range method.Params {
+		switch {
+		case p.ParamPass == "in" && p.ParamType == "functiontype":
+			var found *ComponentDefinitionFunctionType
+			for i := range component.Functions {
+				if component.Functions[i].FunctionName == p.ParamClass {
+					found = &component.Functions[i]
+				}
+			}
+			if found == nil {
+				return nil, "", false
+			}
+			spec, ok := rustCallbackSpecFor(component, *found)
+			if !ok {
+				return nil, "", false
+			}
+			specs[p.ParamName] = spec
+		case p.ParamPass == "in" && p.ParamType == "pointer":
+			if userData != "" {
+				return nil, "", false
+			}
+			userData = p.ParamName
+		}
+	}
+	if len(specs) == 0 || userData == "" {
+		return nil, "", false
+	}
+	return specs, userData, true
+}
+
+type rustCallbackMode int
+
+const (
+	rustCallbackNone rustCallbackMode = iota // plain function, unsafe if it takes raw pointers or callbacks
+	rustCallbackRaw                          // the unsafe function with the C ABI callbacks, next to a closure variant
+	rustCallbackSafe                         // closures instead of callbacks and user data
+)
+
+// writeRustMethod writes a method. Methods that take callbacks and a pointer for user data are written twice: with
+// closures, which is safe, and as an unsafe function with the callbacks of the C ABI, suffixed with _raw.
+func rustCallbackWrite(spec rustCallbackSpec, index int, value string) string {
+	pointer := spec.outPointers[index]
+	if spec.outEnums[index] != "" {
+		value += " as i32"
+	}
+	return fmt.Sprintf("  if !%s.is_null() { *%s = %s; }", pointer, pointer, value)
+}
+
 func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMethod, w LanguageWriter, className string, isGlobal bool) error {
+	if method.MethodName != component.Global.InjectionMethod {
+		if _, _, ok := rustCallbackMethodSpecs(component, method); ok {
+			if err := writeRustMethodMode(component, method, w, className, isGlobal, rustCallbackSafe); err != nil {
+				return err
+			}
+			rl(w, "")
+			return writeRustMethodMode(component, method, w, className, isGlobal, rustCallbackRaw)
+		}
+	}
+	return writeRustMethodMode(component, method, w, className, isGlobal, rustCallbackNone)
+}
+
+func writeRustMethodMode(component ComponentDefinition, method ComponentDefinitionMethod, w LanguageWriter, className string, isGlobal bool, mode rustCallbackMode) error {
+	var callbackSpecs map[string]rustCallbackSpec
+	callbackUserData := ""
+	if mode != rustCallbackNone {
+		callbackSpecs, callbackUserData, _ = rustCallbackMethodSpecs(component, method)
+	}
 	NameSpace := component.NameSpace
 	exportName := GetCExportName(NameSpace, className, method, isGlobal)
 
@@ -1616,6 +1810,23 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 		name := rustSnakeCase(param.ParamName)
 		class := rustTypeName(param.ParamClass)
 		doc := rustDoc(param.ParamDescription)
+
+		if mode == rustCallbackSafe && param.ParamPass == "in" {
+			if param.ParamName == callbackUserData {
+				// the closures carry the user data
+				callArgs = append(callArgs, "cb_user_data")
+				initCallArgs = append(initCallArgs, "cb_user_data")
+				continue
+			}
+			if spec, ok := callbackSpecs[param.ParamName]; ok {
+				inDocs = append(inDocs, fmt.Sprintf("/// * `%s` - %s The closure is kept alive for as long as the wrapper exists.", name, doc))
+				bound := spec.closureType()
+				parameters = append(parameters, fmt.Sprintf("%s: impl %s + Send + 'static", name, bound))
+				callArgs = append(callArgs, name+"_trampoline")
+				initCallArgs = append(initCallArgs, name+"_trampoline")
+				continue
+			}
+		}
 
 		switch param.ParamPass {
 		case "in":
@@ -1768,6 +1979,76 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 		}
 	}
 
+	if mode == rustCallbackSafe {
+		names := []string{}
+		for _, param := range method.Params {
+			if _, ok := callbackSpecs[param.ParamName]; ok {
+				names = append(names, param.ParamName)
+			}
+		}
+		usesClasses := false
+		for _, n := range names {
+			usesClasses = usesClasses || callbackSpecs[n].usesClassArgs
+		}
+		declarations = append(declarations, "#[allow(clippy::type_complexity)]")
+		declarations = append(declarations, "struct CallbackState {")
+		if usesClasses {
+			declarations = append(declarations, "  inner: std::sync::Weak<Inner>,")
+		}
+		for _, n := range names {
+			declarations = append(declarations, fmt.Sprintf("  %s: Mutex<std::boxed::Box<dyn %s + Send>>,", rustSnakeCase(n), callbackSpecs[n].closureType()))
+		}
+		declarations = append(declarations, "}")
+		for _, n := range names {
+			spec := callbackSpecs[n]
+			field := rustSnakeCase(n)
+			declarations = append(declarations, fmt.Sprintf("unsafe extern \"C\" fn %s_trampoline(%s) {", field, strings.Join(spec.cParams, ", ")))
+			declarations = append(declarations, fmt.Sprintf("  if %s.is_null() { return; }", spec.userDataName))
+			declarations = append(declarations, fmt.Sprintf("  let cb_state = &*(%s as *const CallbackState);", spec.userDataName))
+			if spec.usesClassArgs {
+				declarations = append(declarations, "  let cb_inner = match cb_state.inner.upgrade() { Some(inner) => inner, None => return };")
+				declarations = append(declarations, "  let cb_wrapper = Wrapper { inner: cb_inner };")
+			}
+			for _, c := range spec.conversions {
+				declarations = append(declarations, "  "+c)
+			}
+			declarations = append(declarations, "  let cb_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {")
+			declarations = append(declarations, fmt.Sprintf("    let mut callback = cb_state.%s.lock().unwrap_or_else(|e| e.into_inner());", field))
+			declarations = append(declarations, fmt.Sprintf("    (*callback)(%s)", strings.Join(spec.callArgs, ", ")))
+			declarations = append(declarations, "  }));")
+			declarations = append(declarations, "  // a panic must not unwind into the library")
+			if len(spec.outPointers) == 0 {
+				declarations = append(declarations, "  if cb_result.is_err() { std::process::abort(); }")
+			} else {
+				declarations = append(declarations, "  let cb_values = match cb_result { Ok(values) => values, Err(_) => std::process::abort() };")
+			}
+			switch len(spec.outPointers) {
+			case 0:
+			case 1:
+				declarations = append(declarations, rustCallbackWrite(spec, 0, "cb_values"))
+			default:
+				for i := range spec.outPointers {
+					declarations = append(declarations, rustCallbackWrite(spec, i, fmt.Sprintf("cb_values.%d", i)))
+				}
+			}
+			declarations = append(declarations, "}")
+		}
+		fields := []string{}
+		if usesClasses {
+			fields = append(fields, "inner: Arc::downgrade(inner)")
+		}
+		for _, n := range names {
+			fields = append(fields, fmt.Sprintf("%s: Mutex::new(std::boxed::Box::new(%s))", rustSnakeCase(n), rustSnakeCase(n)))
+		}
+		declarations = append(declarations, fmt.Sprintf("let cb_state = Arc::new(CallbackState { %s });", strings.Join(fields, ", ")))
+		declarations = append(declarations, "let cb_user_data = Arc::as_ptr(&cb_state) as *mut c_void;")
+		key := "0usize"
+		if !isGlobal {
+			key = "handle as usize"
+		}
+		postLines = append(postLines, fmt.Sprintf("inner.callbacks.lock().unwrap_or_else(|e| e.into_inner()).insert((%s, \"%s\"), std::boxed::Box::new(cb_state));", key, rustSnakeCase(method.MethodName)))
+	}
+
 	isUnsafe := false
 	unsafeDocs := false
 	if len(rawParams) > 0 {
@@ -1825,6 +2106,16 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 	} else {
 		rl(w, fmt.Sprintf("  /// Calls %s.", method.MethodName))
 	}
+	if mode == rustCallbackSafe {
+		rl(w, "  ///")
+		rl(w, fmt.Sprintf("  /// The callbacks are closures. They may be called from any thread the library uses, and must not panic out of the"))
+		rl(w, fmt.Sprintf("  /// closure: a panic aborts the process, as it cannot unwind through the library. See `%s_raw` for the variant", rustSnakeCase(method.MethodName)))
+		rl(w, "  /// with the callbacks of the C ABI and a pointer for user data.")
+	}
+	if mode == rustCallbackRaw {
+		rl(w, "  ///")
+		rl(w, fmt.Sprintf("  /// This is the variant with the callbacks of the C ABI, `%s` takes closures instead.", rustSnakeCase(method.MethodName)))
+	}
 	if len(inDocs) > 0 {
 		rl(w, "  ///")
 		rl(w, "  /// # Arguments")
@@ -1865,7 +2156,11 @@ func writeRustMethod(component ComponentDefinition, method ComponentDefinitionMe
 	if isUnsafe {
 		unsafeKeyword = "unsafe "
 	}
-	rl(w, fmt.Sprintf("  pub %sfn %s(%s) -> Result<%s> {", unsafeKeyword, rustSnakeCase(method.MethodName), signature, returnType))
+	functionName := rustSnakeCase(method.MethodName)
+	if mode == rustCallbackRaw {
+		functionName += "_raw"
+	}
+	rl(w, fmt.Sprintf("  pub %sfn %s(%s) -> Result<%s> {", unsafeKeyword, functionName, signature, returnType))
 
 	handleExpr := "ptr::null_mut()"
 	if isGlobal {

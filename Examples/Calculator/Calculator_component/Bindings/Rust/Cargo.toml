@@ -2,3 +2,4 @@
 name = "calculator"
 version = "1.0.0"
 edition = "2021"
+description = "Rust bindings of Calculator library"

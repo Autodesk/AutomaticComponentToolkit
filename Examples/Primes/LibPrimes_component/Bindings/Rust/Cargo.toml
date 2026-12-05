@@ -2,3 +2,4 @@
 name = "libprimes"
 version = "1.2.0"
 edition = "2021"
+description = "Rust bindings of Prime Numbers Library"

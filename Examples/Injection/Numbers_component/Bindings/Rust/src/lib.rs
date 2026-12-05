@@ -13,7 +13,7 @@ Interface version: 1.0.0
 
 */
 
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::fmt;
 use std::mem;
 use std::os::raw::{c_char, c_void};
@@ -23,6 +23,7 @@ use std::sync::Arc;
 #[cfg(unix)]
 mod dynlib {
   use super::*;
+  use std::ffi::CStr;
   type DynResult<T> = std::result::Result<T, String>;
   #[link(name = "dl")]
   extern "C" {

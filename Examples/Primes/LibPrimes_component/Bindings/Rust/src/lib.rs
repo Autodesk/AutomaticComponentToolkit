@@ -13,7 +13,7 @@ Interface version: 1.2.0
 
 */
 
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::fmt;
 use std::mem;
 use std::os::raw::{c_char, c_void};
@@ -23,6 +23,7 @@ use std::sync::Arc;
 #[cfg(unix)]
 mod dynlib {
   use super::*;
+  use std::ffi::CStr;
   type DynResult<T> = std::result::Result<T, String>;
   #[link(name = "dl")]
   extern "C" {
@@ -133,6 +134,8 @@ fn string_from_buffer(buffer: &[u8], filled: u32) -> String {
   let length = (filled as usize).saturating_sub(1).min(buffer.len());
   String::from_utf8_lossy(&buffer[..length]).into_owned()
 }
+
+use std::sync::Mutex;
 
 /// Error codes reported by the library.
 pub mod error_code {
@@ -283,6 +286,9 @@ impl Api {
 struct Inner {
   api: Api,
   _lib: Option<Library>,
+  /// closures registered as callbacks, kept alive for as long as the library is in use
+  #[allow(dead_code, clippy::type_complexity)]
+  callbacks: Mutex<std::collections::HashMap<(usize, &'static str), std::boxed::Box<dyn std::any::Any + Send>>>,
 }
 
 // The function table and the library handle are immutable after loading.
@@ -294,6 +300,7 @@ impl Inner {
     Arc::new(Self {
       api,
       _lib: lib,
+      callbacks: Mutex::new(std::collections::HashMap::new()),
     })
   }
 
