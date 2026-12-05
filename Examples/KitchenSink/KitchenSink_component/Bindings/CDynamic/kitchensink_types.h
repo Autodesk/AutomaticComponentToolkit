@@ -261,5 +261,45 @@ typedef void(*KitchenSinkTransformCallback)(KitchenSink_uint32, KitchenSink_pvoi
 */
 typedef void(*KitchenSinkOutParamCallback)(KitchenSink_single, bool *);
 
+/**
+* KitchenSinkDescribeCallback - Callback with string, struct, array and pointer arguments
+*
+* @param[out] pAccepted - Whether the data is accepted
+* @param[in] pText - A string
+* @param[in] pPoint - A struct
+* @param[in] nSamplesBufferSize - Number of elements in buffer
+* @param[in] pSamplesBuffer - single buffer of An array
+* @param[in] pAddress - An opaque pointer that is not the user data
+* @param[in] pUserData - Opaque user data
+*/
+typedef void(*KitchenSinkDescribeCallback)(bool *, const char *, const sKitchenSinkVec3 *, KitchenSink_uint64, const KitchenSink_single *, KitchenSink_pvoid, KitchenSink_pvoid);
+
+/**
+* KitchenSinkQueryCallback - Callback with several results
+*
+* @param[in] nValue - Input value
+* @param[out] pDoubled - Twice the input value
+* @param[out] pKnown - Whether the value is known
+* @param[in] pUserData - Opaque user data
+*/
+typedef void(*KitchenSinkQueryCallback)(KitchenSink_uint32, KitchenSink_uint32 *, bool *, KitchenSink_pvoid);
+
+/**
+* KitchenSinkCheckCallback - Callback that accepts or rejects a value
+*
+* @param[in] nValue - Input value
+* @param[in] pUserData - Opaque user data
+* @param[out] pAccepted - Whether the value is accepted
+*/
+typedef void(*KitchenSinkCheckCallback)(KitchenSink_uint32, KitchenSink_pvoid, bool *);
+
+/**
+* KitchenSinkObjectCallback - Callback with a class parameter
+*
+* @param[in] pInstance - Any object
+* @param[in] pUserData - Opaque user data
+*/
+typedef void(*KitchenSinkObjectCallback)(KitchenSink_Base, KitchenSink_pvoid);
+
 
 #endif // __KITCHENSINK_TYPES_HEADER

@@ -116,6 +116,30 @@
 		<param name="ShouldStop" type="bool" pass="out" description="Out parameter" />
 	</functiontype>
 
+	<functiontype name="DescribeCallback" description="Callback with string, struct, array and pointer arguments">
+		<param name="Accepted" type="bool" pass="return" description="Whether the data is accepted" />
+		<param name="Text" type="string" pass="in" description="A string" />
+		<param name="Point" type="struct" class="Vec3" pass="in" description="A struct" />
+		<param name="Samples" type="basicarray" class="single" pass="in" description="An array" />
+		<param name="Address" type="pointer" pass="in" description="An opaque pointer that is not the user data" />
+		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
+	</functiontype>
+	<functiontype name="QueryCallback" description="Callback with several results">
+		<param name="Value" type="uint32" pass="in" description="Input value" />
+		<param name="Doubled" type="uint32" pass="out" description="Twice the input value" />
+		<param name="Known" type="bool" pass="return" description="Whether the value is known" />
+		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
+	</functiontype>
+	<functiontype name="CheckCallback" description="Callback that accepts or rejects a value">
+		<param name="Value" type="uint32" pass="in" description="Input value" />
+		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
+		<param name="Accepted" type="bool" pass="return" description="Whether the value is accepted" />
+	</functiontype>
+	<functiontype name="ObjectCallback" description="Callback with a class parameter">
+		<param name="Instance" type="class" class="Base" pass="in" description="Any object" />
+		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
+	</functiontype>
+
 	<!-- Classes -->
 	<class name="Base" description="Root class of all classes">
 		<method name="ClassTypeId" description="Get Class Type Id">
@@ -391,7 +415,29 @@
 			<param name="Values" type="basicarray" class="uint32" pass="in" description="values to transform" />
 			<param name="Sum" type="uint64" pass="return" description="sum of the transformed values" />
 		</method>
-		<method name="AskCallback" description="Calls a callback that has an out parameter and returns what it answered">
+		<method name="Notify" description="Calls the callback with the text hello, the point 1 2 3, the samples 1.5 and 2.5 and the address 4096">
+			<param name="Callback" type="functiontype" class="DescribeCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+			<param name="Accepted" type="bool" pass="return" description="what the callback answered" />
+		</method>
+		<method name="Query" description="Calls a callback with several results">
+			<param name="Callback" type="functiontype" class="QueryCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+			<param name="Value" type="uint32" pass="in" description="value passed to the callback" />
+			<param name="Result" type="uint32" pass="return" description="the doubled value if the callback knew it, otherwise 0" />
+		</method>
+		<method name="TwoCallbacks" description="Two callbacks that share one user data (like lib3mf ReadFromCallback)">
+			<param name="First" type="functiontype" class="TransformCallback" pass="in" description="called with Value" />
+			<param name="Second" type="functiontype" class="CheckCallback" pass="in" description="called with Value" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to both callbacks" />
+			<param name="Value" type="uint32" pass="in" description="value passed to the first callback" />
+			<param name="Result" type="uint64" pass="return" description="result of the first callback plus 1000 if the second callback accepted Value" />
+		</method>
+		<method name="SetObjectCallback" description="A callback with a class parameter, not supported by every binding">
+			<param name="Callback" type="functiontype" class="ObjectCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+		</method>
+		<method name="AskCallback" description="Calls a callback that has no user data and an out parameter, and returns what it answered">
 			<param name="Callback" type="functiontype" class="OutParamCallback" pass="in" description="the callback" />
 			<param name="Input" type="single" pass="in" description="value that is passed to the callback" />
 			<param name="Answer" type="bool" pass="return" description="the out parameter set by the callback" />

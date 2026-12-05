@@ -319,6 +319,220 @@ func GenerateStructArrayHelpers(component ComponentDefinition) string {
 	return b.String()
 }
 
+// wasmMethodHasCallback returns true if a method has a functiontype parameter
+func wasmMethodHasCallback(m ComponentDefinitionMethod) bool {
+	for _, p := range m.Params {
+		if p.ParamType == "functiontype" {
+			return true
+		}
+	}
+	return false
+}
+
+// wasmIsUserDataParam returns true for the pointer parameter that carries the user data of a callback
+func wasmIsUserDataParam(p ComponentDefinitionParam) bool {
+	return p.ParamType == "pointer" && (p.ParamPass == "in" || p.ParamPass == "") && strings.Contains(strings.ToLower(p.ParamName), "userdata")
+}
+
+// wasmFunctionTypeSupported checks whether a callback type can be implemented by a JS function.
+// Supported: scalars, bool, enum, pointer, string, struct and basicarray of typed array elements as input,
+// scalars, bool, enum and pointer as output or return value.
+// A UserData parameter carries the JS function. Callback types without one use a single slot per callback type instead.
+func wasmFunctionTypeSupported(f ComponentDefinitionFunctionType) bool {
+	for _, p := range f.Params {
+		switch p.ParamPass {
+		case "in", "":
+			switch p.ParamType {
+			case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "single", "double", "bool", "enum", "string", "struct", "pointer":
+			case "basicarray":
+				if wasmTypedArrayName(p.ParamClass) == "" {
+					return false
+				}
+			default:
+				return false
+			}
+		case "out", "return":
+			switch p.ParamType {
+			case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "single", "double", "bool", "enum", "pointer":
+			default:
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// wasmFunctionTypeHasUserData tells whether a callback type has a user data parameter to carry its JS function
+func wasmFunctionTypeHasUserData(f ComponentDefinitionFunctionType) bool {
+	for _, p := range f.Params {
+		if wasmIsUserDataParam(p) {
+			return true
+		}
+	}
+	return false
+}
+
+func wasmFindFunctionType(component ComponentDefinition, name string) (ComponentDefinitionFunctionType, bool) {
+	for _, f := range component.Functions {
+		if f.FunctionName == name {
+			return f, true
+		}
+	}
+	return ComponentDefinitionFunctionType{}, false
+}
+
+// wasmCallbackSupported checks that every callback of a method is supported, and that the method has a
+// user data parameter if one of its callback types carries user data
+func wasmCallbackSupported(m ComponentDefinitionMethod, component ComponentDefinition) bool {
+	hasUserData := false
+	needsUserData := false
+	for _, p := range m.Params {
+		if wasmIsUserDataParam(p) {
+			hasUserData = true
+		}
+		if p.ParamType == "functiontype" {
+			f, found := wasmFindFunctionType(component, p.ParamClass)
+			if !found || !wasmFunctionTypeSupported(f) {
+				return false
+			}
+			if wasmFunctionTypeHasUserData(f) {
+				needsUserData = true
+			}
+		}
+	}
+	return hasUserData || !needsUserData
+}
+
+// wasmMethodUsesCallbackContext tells whether any callback of the method is carried by the user data
+func wasmMethodUsesCallbackContext(m ComponentDefinitionMethod, component ComponentDefinition) bool {
+	for _, p := range m.Params {
+		if p.ParamType == "functiontype" {
+			if f, found := wasmFindFunctionType(component, p.ParamClass); found && wasmFunctionTypeHasUserData(f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// GenerateCallbackHelpers emits the context that holds JS functions, and one static trampoline per supported callback type.
+// The C library calls the trampoline with the user data pointer that was given together with the callback,
+// which points to the context of the call that set the callback.
+func GenerateCallbackHelpers(component ComponentDefinition) string {
+	supported := []ComponentDefinitionFunctionType{}
+	for _, f := range component.Functions {
+		if wasmFunctionTypeSupported(f) {
+			supported = append(supported, f)
+		}
+	}
+	if len(supported) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString(`// Holds the JS functions of one call that sets callbacks. It is passed to the library as user data and stays alive
+// until the same method of the same object is called again (callbacks are replaced) or the module ends.
+struct WasmCallbackContext {
+    std::map<std::string, emscripten::val> functions;
+};
+
+static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbackContext>>& wasmCallbackRegistry() {
+    static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbackContext>> registry;
+    return registry;
+}
+
+// Callback types without user data cannot carry a context, there is one JS function per callback type
+static std::map<std::string, emscripten::val>& wasmGlobalCallbacks() {
+    static std::map<std::string, emscripten::val> callbacks;
+    return callbacks;
+}
+
+static void wasmStoreCallbacks(const void* owner, const std::string& method, std::unique_ptr<WasmCallbackContext> context) {
+    wasmCallbackRegistry()[std::make_pair(owner, method)] = std::move(context);
+}
+
+static void wasmClearCallbacks(const void* owner, const std::string& method) {
+    wasmCallbackRegistry().erase(std::make_pair(owner, method));
+}
+
+`)
+
+	for _, f := range supported {
+		type result struct {
+			Param ComponentDefinitionParam
+			Name  string
+		}
+		cParams := []string{}
+		jsArgs := []string{}
+		results := []result{}
+		userDataArg := ""
+		index := 0
+		for _, p := range f.Params {
+			parts, err := generateCCPPParameter(p, "", f.FunctionName, component.NameSpace, true)
+			if err != nil {
+				continue
+			}
+			names := []string{}
+			for _, part := range parts {
+				name := fmt.Sprintf("a%d", index)
+				index++
+				names = append(names, name)
+				cParams = append(cParams, fmt.Sprintf("%s %s", part.ParamType, name))
+			}
+			switch p.ParamPass {
+			case "out", "return":
+				results = append(results, result{Param: p, Name: names[0]})
+			default:
+				switch p.ParamType {
+				case "pointer":
+					if wasmIsUserDataParam(p) {
+						userDataArg = names[0]
+					} else {
+						jsArgs = append(jsArgs, fmt.Sprintf("static_cast<uint64_t>(reinterpret_cast<uintptr_t>(%s))", names[0]))
+					}
+				case "string":
+					jsArgs = append(jsArgs, fmt.Sprintf("std::string(%s ? %s : \"\")", names[0], names[0]))
+				case "struct":
+					jsArgs = append(jsArgs, fmt.Sprintf("([&]() { s%sWrapper wrapper; wrapper.value = *%s; return wrapper; })()", p.ParamClass, names[0]))
+				case "basicarray":
+					jsArgs = append(jsArgs, fmt.Sprintf("wasmTypedArrayFromPointer(\"%s\", %s, static_cast<size_t>(%s))", wasmTypedArrayName(p.ParamClass), names[1], names[0]))
+				default:
+					jsArgs = append(jsArgs, names[0])
+				}
+			}
+		}
+
+		b.WriteString(fmt.Sprintf("// Calls the JS function given for %s\n", f.FunctionName))
+		b.WriteString(fmt.Sprintf("static void wasmCallback_%s(%s) {\n", f.FunctionName, strings.Join(cParams, ", ")))
+		if userDataArg != "" {
+			b.WriteString(fmt.Sprintf("    WasmCallbackContext* context = reinterpret_cast<WasmCallbackContext*>(%s);\n", userDataArg))
+			b.WriteString(fmt.Sprintf("    emscripten::val callback = context->functions.at(\"%s\");\n", f.FunctionName))
+		} else {
+			b.WriteString(fmt.Sprintf("    emscripten::val callback = wasmGlobalCallbacks().at(\"%s\");\n", f.FunctionName))
+		}
+		if len(results) > 0 {
+			b.WriteString(fmt.Sprintf("    emscripten::val result = callback(%s);\n", strings.Join(jsArgs, ", ")))
+		} else {
+			b.WriteString(fmt.Sprintf("    callback(%s);\n", strings.Join(jsArgs, ", ")))
+		}
+		for _, r := range results {
+			value := "result"
+			if len(results) > 1 {
+				value = fmt.Sprintf("result[\"%s\"]", r.Param.ParamName)
+			}
+			if r.Param.ParamType == "pointer" {
+				b.WriteString(fmt.Sprintf("    *%s = reinterpret_cast<void*>(static_cast<uintptr_t>(%s.as<uint64_t>()));\n", r.Name, value))
+			} else {
+				b.WriteString(fmt.Sprintf("    *%s = %s.as<std::remove_pointer<decltype(%s)>::type>();\n", r.Name, value, r.Name))
+			}
+		}
+		b.WriteString("}\n\n")
+	}
+	return b.String()
+}
+
 // wasmSharedPtrType returns the C++ shared pointer type for a class parameter,
 // qualified with the namespace of an injected component if the class belongs to one (e.g. Numbers::PVariable)
 func wasmSharedPtrType(paramClass string) string {
@@ -336,12 +550,16 @@ func wasmClassParamExpr(paramClass string, argName string) string {
 }
 
 // Check if a static wrapper is needed
-func NeedsStaticWrapper(m ComponentDefinitionMethod) bool {
-	// 1) Skip methods with out-params or callbacks entirely
+func NeedsStaticWrapper(m ComponentDefinitionMethod, component ComponentDefinition) bool {
+	// 1) Methods with out-params are handled by the out-param wrapper
 	for _, p := range m.Params {
-		if p.ParamPass == "out" || p.ParamType == "functiontype" {
+		if p.ParamPass == "out" {
 			return false
 		}
+	}
+	// 1b) Methods with callbacks need a wrapper if all of their callbacks are supported
+	if wasmMethodHasCallback(m) {
+		return wasmCallbackSupported(m, component)
 	}
 	// 2) If it returns a struct or structarray, wrap it
 	for _, p := range m.Params {
@@ -362,7 +580,10 @@ func NeedsStaticWrapper(m ComponentDefinitionMethod) bool {
 }
 
 // Returns true if we need to emit an out-param wrapper
-func NeedsOutParamWrapper(m ComponentDefinitionMethod) bool {
+func NeedsOutParamWrapper(m ComponentDefinitionMethod, component ComponentDefinition) bool {
+	if wasmMethodHasCallback(m) && !wasmCallbackSupported(m, component) {
+		return false
+	}
 	for _, p := range m.Params {
 		if p.ParamPass == "out" && p.ParamType != "functiontype" {
 			return true
@@ -529,6 +750,8 @@ func GenerateCppHeader(componentdefinition ComponentDefinition) string {
 	builder.WriteString("#include <string>\n")
 	builder.WriteString("#include <cstring>\n")
 	builder.WriteString("#include <stdexcept>\n")
+	builder.WriteString("#include <map>\n")
+	builder.WriteString("#include <memory>\n")
 	builder.WriteString("#include <emscripten.h>\n")
 	builder.WriteString("#include <emscripten/bind.h>\n")
 	builder.WriteString(fmt.Sprintf("#include \"Cpp/%s_implicit.hpp\"\n", componentdefinition.BaseName))
@@ -548,19 +771,14 @@ func generateMethodWrappers(
 
 	emitOne := func(method ComponentDefinitionMethod, className string, isGlobal bool) {
 		// 1. Predicate check
-		if isOutParam && !NeedsOutParamWrapper(method) {
+		if isOutParam && !NeedsOutParamWrapper(method, component) {
 			return
 		}
-		if !isOutParam && !NeedsStaticWrapper(method) {
+		if !isOutParam && !NeedsStaticWrapper(method, component) {
 			return
 		}
 
-		// 2. Skip functiontype and callback
-		for _, p := range method.Params {
-			if p.ParamType == "functiontype" {
-				return
-			}
-		}
+		hasCallbacks := wasmMethodHasCallback(method)
 
 		methodName := method.MethodName
 		// Return type
@@ -601,7 +819,13 @@ func generateMethodWrappers(
 			if p.ParamPass == "return" || (isOutParam && p.ParamPass == "out") {
 				continue
 			}
+			if hasCallbacks && wasmIsUserDataParam(p) {
+				// the user data carries the JS function, JS code does not need it
+				continue
+			}
 			switch p.ParamType {
+			case "functiontype":
+				paramList = append(paramList, fmt.Sprintf("const emscripten::val& %s", p.ParamName))
 			case "struct":
 				paramList = append(paramList, fmt.Sprintf("const s%sWrapper& %s", p.ParamClass, p.ParamName))
 			case "structarray":
@@ -634,6 +858,43 @@ func generateMethodWrappers(
 				result.WriteString(fmt.Sprintf("    std::vector<s%s> converted_%s = wasmStructsFromJS_%s(%s);\n", p.ParamClass, p.ParamName, p.ParamClass, p.ParamName))
 			case "basicarray":
 				result.WriteString(fmt.Sprintf("    std::vector<%s_%s> converted_%s = emscripten::convertJSArrayToNumberVector<%s_%s>(%s);\n", component.NameSpace, p.ParamClass, p.ParamName, component.NameSpace, p.ParamClass, p.ParamName))
+			}
+		}
+
+		if hasCallbacks {
+			usesContext := wasmMethodUsesCallbackContext(method, component)
+			if usesContext {
+				result.WriteString("    auto callbackContext = std::make_unique<WasmCallbackContext>();\n")
+			}
+			for _, p := range method.Params {
+				if p.ParamType != "functiontype" {
+					continue
+				}
+				f, _ := wasmFindFunctionType(component, p.ParamClass)
+				result.WriteString(fmt.Sprintf("    %s::%s callback_%s = nullptr;\n", component.NameSpace, p.ParamClass, p.ParamName))
+				result.WriteString(fmt.Sprintf("    if (!%s.isNull() && !%s.isUndefined()) {\n", p.ParamName, p.ParamName))
+				if wasmFunctionTypeHasUserData(f) {
+					result.WriteString(fmt.Sprintf("        callbackContext->functions[\"%s\"] = %s;\n", p.ParamClass, p.ParamName))
+				} else {
+					result.WriteString(fmt.Sprintf("        wasmGlobalCallbacks()[\"%s\"] = %s;\n", p.ParamClass, p.ParamName))
+				}
+				result.WriteString(fmt.Sprintf("        callback_%s = &wasmCallback_%s;\n", p.ParamName, p.ParamClass))
+				if !wasmFunctionTypeHasUserData(f) {
+					result.WriteString("    } else {\n")
+					result.WriteString(fmt.Sprintf("        wasmGlobalCallbacks().erase(\"%s\");\n", p.ParamClass))
+				}
+				result.WriteString("    }\n")
+			}
+			if usesContext {
+				result.WriteString("    void* callbackUserData = nullptr;\n")
+				result.WriteString("    if (!callbackContext->functions.empty()) {\n")
+				result.WriteString("        callbackUserData = callbackContext.get();\n")
+				result.WriteString(fmt.Sprintf("        wasmStoreCallbacks(&self, \"%s\", std::move(callbackContext));\n", method.MethodName))
+				result.WriteString("    } else {\n")
+				result.WriteString(fmt.Sprintf("        wasmClearCallbacks(&self, \"%s\");\n", method.MethodName))
+				result.WriteString("    }\n")
+			} else {
+				result.WriteString("    void* callbackUserData = nullptr;\n")
 			}
 		}
 
@@ -681,8 +942,12 @@ func generateMethodWrappers(
 				} else {
 					callArgs = append(callArgs, p.ParamName)
 				}
+			} else if hasCallbacks && wasmIsUserDataParam(p) {
+				callArgs = append(callArgs, "callbackUserData")
 			} else {
 				switch p.ParamType {
+				case "functiontype":
+					callArgs = append(callArgs, fmt.Sprintf("callback_%s", p.ParamName))
 				case "struct":
 					callArgs = append(callArgs, fmt.Sprintf("%s.toStruct()", p.ParamName))
 				case "structarray", "basicarray":
@@ -888,20 +1153,13 @@ func GenerateEmscriptenBindings(component ComponentDefinition) string {
 				// _lockInstance/_unlockInstance are protected C++ implementation details
 				continue
 			}
-			skip := false
-			for _, p := range method.Params {
-				if p.ParamType == "functiontype" {
-					skip = true
-					break
-				}
-			}
-			if skip {
-				result.WriteString(fmt.Sprintf("        // .function(\"%s\", &wrap_%s_%s) // Skipped due to callback\n", method.MethodName, cls.ClassName, method.MethodName))
+			if wasmMethodHasCallback(method) && !wasmCallbackSupported(method, component) {
+				result.WriteString(fmt.Sprintf("        // .function(\"%s\", &wrap_%s_%s) // Skipped: callback with unsupported parameter types\n", method.MethodName, cls.ClassName, method.MethodName))
 				continue
 			}
 
 			wrapperName := fmt.Sprintf("wrap_%s_%s", cls.ClassName, method.MethodName)
-			if NeedsStaticWrapper(method) || NeedsOutParamWrapper(method) {
+			if NeedsStaticWrapper(method, component) || NeedsOutParamWrapper(method, component) {
 				result.WriteString(fmt.Sprintf("        .function(\"%s\", &%s)\n", method.MethodName, wrapperName))
 			} else {
 				result.WriteString(fmt.Sprintf("        .function(\"%s\", &C%s::%s)\n", method.MethodName, cls.ClassName, method.MethodName))
@@ -919,20 +1177,13 @@ func GenerateEmscriptenBindings(component ComponentDefinition) string {
 			continue
 		}
 
-		skipCallback := false
-		for _, p := range method.Params {
-			if p.ParamType == "functiontype" {
-				skipCallback = true
-				break
-			}
-		}
-		if skipCallback {
-			result.WriteString(fmt.Sprintf("        // .function(\"%s\", &wrap_Wrapper_%s) // Skipped due to callback\n", method.MethodName, method.MethodName))
+		if wasmMethodHasCallback(method) && !wasmCallbackSupported(method, component) {
+			result.WriteString(fmt.Sprintf("        // .function(\"%s\", &wrap_Wrapper_%s) // Skipped: callback with unsupported parameter types\n", method.MethodName, method.MethodName))
 			continue
 		}
 
 		wrapperName := fmt.Sprintf("wrap_Wrapper_%s", method.MethodName)
-		if NeedsStaticWrapper(method) || NeedsOutParamWrapper(method) {
+		if NeedsStaticWrapper(method, component) || NeedsOutParamWrapper(method, component) {
 			result.WriteString(fmt.Sprintf("        .function(\"%s\", &%s)\n", method.MethodName, wrapperName))
 		} else {
 			result.WriteString(fmt.Sprintf("        .function(\"%s\", &CWrapper::%s)\n", method.MethodName, method.MethodName))
@@ -980,7 +1231,7 @@ func BuildWASMBinding(componentdefinition ComponentDefinition, outputFolder stri
 	header := GenerateCppHeader(componentdefinition)
 
 	// Step 2: Generate the struct wrapper section
-	structWrappers := GenerateArrayHelpers() + GenerateStructWrappers(componentdefinition) + GenerateStructArrayHelpers(componentdefinition)
+	structWrappers := GenerateArrayHelpers() + GenerateStructWrappers(componentdefinition) + GenerateStructArrayHelpers(componentdefinition) + GenerateCallbackHelpers(componentdefinition)
 
 	// Step 3: Static Method Wrappers (without out-params)
 	staticWrappers := GenerateStaticMethodWrappers(componentdefinition)

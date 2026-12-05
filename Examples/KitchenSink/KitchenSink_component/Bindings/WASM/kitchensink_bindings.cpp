@@ -18,6 +18,8 @@ Interface version: 1.2.3
 #include <string>
 #include <cstring>
 #include <stdexcept>
+#include <map>
+#include <memory>
 #include <emscripten.h>
 #include <emscripten/bind.h>
 #include "Cpp/kitchensink_implicit.hpp"
@@ -837,6 +839,79 @@ static std::vector<sAllScalars> wasmStructsFromJS_AllScalars(const emscripten::v
     return values;
 }
 
+// Holds the JS functions of one call that sets callbacks. It is passed to the library as user data and stays alive
+// until the same method of the same object is called again (callbacks are replaced) or the module ends.
+struct WasmCallbackContext {
+    std::map<std::string, emscripten::val> functions;
+};
+
+static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbackContext>>& wasmCallbackRegistry() {
+    static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbackContext>> registry;
+    return registry;
+}
+
+// Callback types without user data cannot carry a context, there is one JS function per callback type
+static std::map<std::string, emscripten::val>& wasmGlobalCallbacks() {
+    static std::map<std::string, emscripten::val> callbacks;
+    return callbacks;
+}
+
+static void wasmStoreCallbacks(const void* owner, const std::string& method, std::unique_ptr<WasmCallbackContext> context) {
+    wasmCallbackRegistry()[std::make_pair(owner, method)] = std::move(context);
+}
+
+static void wasmClearCallbacks(const void* owner, const std::string& method) {
+    wasmCallbackRegistry().erase(std::make_pair(owner, method));
+}
+
+// Calls the JS function given for ProgressCallback
+static void wasmCallback_ProgressCallback(bool * a0, KitchenSink_double a1, KitchenSink::ePhase a2, KitchenSink_pvoid a3) {
+    WasmCallbackContext* context = reinterpret_cast<WasmCallbackContext*>(a3);
+    emscripten::val callback = context->functions.at("ProgressCallback");
+    emscripten::val result = callback(a1, a2);
+    *a0 = result.as<std::remove_pointer<decltype(a0)>::type>();
+}
+
+// Calls the JS function given for TransformCallback
+static void wasmCallback_TransformCallback(KitchenSink_uint32 a0, KitchenSink_pvoid a1, KitchenSink_uint32 * a2) {
+    WasmCallbackContext* context = reinterpret_cast<WasmCallbackContext*>(a1);
+    emscripten::val callback = context->functions.at("TransformCallback");
+    emscripten::val result = callback(a0);
+    *a2 = result.as<std::remove_pointer<decltype(a2)>::type>();
+}
+
+// Calls the JS function given for OutParamCallback
+static void wasmCallback_OutParamCallback(KitchenSink_single a0, bool * a1) {
+    emscripten::val callback = wasmGlobalCallbacks().at("OutParamCallback");
+    emscripten::val result = callback(a0);
+    *a1 = result.as<std::remove_pointer<decltype(a1)>::type>();
+}
+
+// Calls the JS function given for DescribeCallback
+static void wasmCallback_DescribeCallback(bool * a0, const char * a1, const KitchenSink::sVec3 * a2, KitchenSink_uint64 a3, const KitchenSink_single * a4, KitchenSink_pvoid a5, KitchenSink_pvoid a6) {
+    WasmCallbackContext* context = reinterpret_cast<WasmCallbackContext*>(a6);
+    emscripten::val callback = context->functions.at("DescribeCallback");
+    emscripten::val result = callback(std::string(a1 ? a1 : ""), ([&]() { sVec3Wrapper wrapper; wrapper.value = *a2; return wrapper; })(), wasmTypedArrayFromPointer("Float32Array", a4, static_cast<size_t>(a3)), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a5)));
+    *a0 = result.as<std::remove_pointer<decltype(a0)>::type>();
+}
+
+// Calls the JS function given for QueryCallback
+static void wasmCallback_QueryCallback(KitchenSink_uint32 a0, KitchenSink_uint32 * a1, bool * a2, KitchenSink_pvoid a3) {
+    WasmCallbackContext* context = reinterpret_cast<WasmCallbackContext*>(a3);
+    emscripten::val callback = context->functions.at("QueryCallback");
+    emscripten::val result = callback(a0);
+    *a1 = result["Doubled"].as<std::remove_pointer<decltype(a1)>::type>();
+    *a2 = result["Known"].as<std::remove_pointer<decltype(a2)>::type>();
+}
+
+// Calls the JS function given for CheckCallback
+static void wasmCallback_CheckCallback(KitchenSink_uint32 a0, KitchenSink_pvoid a1, bool * a2) {
+    WasmCallbackContext* context = reinterpret_cast<WasmCallbackContext*>(a1);
+    emscripten::val callback = context->functions.at("CheckCallback");
+    emscripten::val result = callback(a0);
+    *a2 = result.as<std::remove_pointer<decltype(a2)>::type>();
+}
+
 static uint64_t wrap_Scalars_EchoPointer(CScalars &self, const uint64_t& Value) {
     auto result = self.EchoPointer(reinterpret_cast<void*>(static_cast<uintptr_t>(Value)));
     return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(result));
@@ -955,6 +1030,114 @@ static bool wrap_Factory_IsNothing(CFactory &self, PShape& Instance) {
 
 static bool wrap_Factory_SameInstance(CFactory &self, PShape& First, PShape& Second) {
     auto result = self.SameInstance(classParam(First), classParam(Second));
+    return result;
+}
+
+static void wrap_Processor_SetProgressCallback(CProcessor &self, const emscripten::val& ProgressCallback) {
+    auto callbackContext = std::make_unique<WasmCallbackContext>();
+    KitchenSink::ProgressCallback callback_ProgressCallback = nullptr;
+    if (!ProgressCallback.isNull() && !ProgressCallback.isUndefined()) {
+        callbackContext->functions["ProgressCallback"] = ProgressCallback;
+        callback_ProgressCallback = &wasmCallback_ProgressCallback;
+    }
+    void* callbackUserData = nullptr;
+    if (!callbackContext->functions.empty()) {
+        callbackUserData = callbackContext.get();
+        wasmStoreCallbacks(&self, "SetProgressCallback", std::move(callbackContext));
+    } else {
+        wasmClearCallbacks(&self, "SetProgressCallback");
+    }
+    self.SetProgressCallback(callback_ProgressCallback, callbackUserData);
+}
+
+static KitchenSink_uint64 wrap_Processor_TransformAll(CProcessor &self, const emscripten::val& Callback, const emscripten::val& Values) {
+    std::vector<KitchenSink_uint32> converted_Values = emscripten::convertJSArrayToNumberVector<KitchenSink_uint32>(Values);
+    auto callbackContext = std::make_unique<WasmCallbackContext>();
+    KitchenSink::TransformCallback callback_Callback = nullptr;
+    if (!Callback.isNull() && !Callback.isUndefined()) {
+        callbackContext->functions["TransformCallback"] = Callback;
+        callback_Callback = &wasmCallback_TransformCallback;
+    }
+    void* callbackUserData = nullptr;
+    if (!callbackContext->functions.empty()) {
+        callbackUserData = callbackContext.get();
+        wasmStoreCallbacks(&self, "TransformAll", std::move(callbackContext));
+    } else {
+        wasmClearCallbacks(&self, "TransformAll");
+    }
+    auto result = self.TransformAll(callback_Callback, callbackUserData, converted_Values);
+    return result;
+}
+
+static bool wrap_Processor_Notify(CProcessor &self, const emscripten::val& Callback) {
+    auto callbackContext = std::make_unique<WasmCallbackContext>();
+    KitchenSink::DescribeCallback callback_Callback = nullptr;
+    if (!Callback.isNull() && !Callback.isUndefined()) {
+        callbackContext->functions["DescribeCallback"] = Callback;
+        callback_Callback = &wasmCallback_DescribeCallback;
+    }
+    void* callbackUserData = nullptr;
+    if (!callbackContext->functions.empty()) {
+        callbackUserData = callbackContext.get();
+        wasmStoreCallbacks(&self, "Notify", std::move(callbackContext));
+    } else {
+        wasmClearCallbacks(&self, "Notify");
+    }
+    auto result = self.Notify(callback_Callback, callbackUserData);
+    return result;
+}
+
+static KitchenSink_uint32 wrap_Processor_Query(CProcessor &self, const emscripten::val& Callback, const KitchenSink_uint32& Value) {
+    auto callbackContext = std::make_unique<WasmCallbackContext>();
+    KitchenSink::QueryCallback callback_Callback = nullptr;
+    if (!Callback.isNull() && !Callback.isUndefined()) {
+        callbackContext->functions["QueryCallback"] = Callback;
+        callback_Callback = &wasmCallback_QueryCallback;
+    }
+    void* callbackUserData = nullptr;
+    if (!callbackContext->functions.empty()) {
+        callbackUserData = callbackContext.get();
+        wasmStoreCallbacks(&self, "Query", std::move(callbackContext));
+    } else {
+        wasmClearCallbacks(&self, "Query");
+    }
+    auto result = self.Query(callback_Callback, callbackUserData, Value);
+    return result;
+}
+
+static KitchenSink_uint64 wrap_Processor_TwoCallbacks(CProcessor &self, const emscripten::val& First, const emscripten::val& Second, const KitchenSink_uint32& Value) {
+    auto callbackContext = std::make_unique<WasmCallbackContext>();
+    KitchenSink::TransformCallback callback_First = nullptr;
+    if (!First.isNull() && !First.isUndefined()) {
+        callbackContext->functions["TransformCallback"] = First;
+        callback_First = &wasmCallback_TransformCallback;
+    }
+    KitchenSink::CheckCallback callback_Second = nullptr;
+    if (!Second.isNull() && !Second.isUndefined()) {
+        callbackContext->functions["CheckCallback"] = Second;
+        callback_Second = &wasmCallback_CheckCallback;
+    }
+    void* callbackUserData = nullptr;
+    if (!callbackContext->functions.empty()) {
+        callbackUserData = callbackContext.get();
+        wasmStoreCallbacks(&self, "TwoCallbacks", std::move(callbackContext));
+    } else {
+        wasmClearCallbacks(&self, "TwoCallbacks");
+    }
+    auto result = self.TwoCallbacks(callback_First, callback_Second, callbackUserData, Value);
+    return result;
+}
+
+static bool wrap_Processor_AskCallback(CProcessor &self, const emscripten::val& Callback, const KitchenSink_single& Input) {
+    KitchenSink::OutParamCallback callback_Callback = nullptr;
+    if (!Callback.isNull() && !Callback.isUndefined()) {
+        wasmGlobalCallbacks()["OutParamCallback"] = Callback;
+        callback_Callback = &wasmCallback_OutParamCallback;
+    } else {
+        wasmGlobalCallbacks().erase("OutParamCallback");
+    }
+    void* callbackUserData = nullptr;
+    auto result = self.AskCallback(callback_Callback, Input);
     return result;
 }
 
@@ -1524,10 +1707,14 @@ EMSCRIPTEN_BINDINGS(KitchenSink) {
     ;
     class_<CProcessor, base<CBase>>("CProcessor")
         .smart_ptr<std::shared_ptr<CProcessor>>("shared_ptr<CProcessor>")
-        // .function("SetProgressCallback", &wrap_Processor_SetProgressCallback) // Skipped due to callback
+        .function("SetProgressCallback", &wrap_Processor_SetProgressCallback)
         .function("Run", &CProcessor::Run)
-        // .function("TransformAll", &wrap_Processor_TransformAll) // Skipped due to callback
-        // .function("AskCallback", &wrap_Processor_AskCallback) // Skipped due to callback
+        .function("TransformAll", &wrap_Processor_TransformAll)
+        .function("Notify", &wrap_Processor_Notify)
+        .function("Query", &wrap_Processor_Query)
+        .function("TwoCallbacks", &wrap_Processor_TwoCallbacks)
+        // .function("SetObjectCallback", &wrap_Processor_SetObjectCallback) // Skipped: callback with unsupported parameter types
+        .function("AskCallback", &wrap_Processor_AskCallback)
     ;
     class_<CCounter, base<CBase>>("CCounter")
         .smart_ptr<std::shared_ptr<CCounter>>("shared_ptr<CCounter>")

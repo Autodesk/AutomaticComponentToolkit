@@ -312,12 +312,66 @@ const counter = wrapper.CreateCounter();
 test('Counter (class with a thread safety option)', () => equal(counter.Increment(), 1) && equal(counter.Increment(), 2));
 test('Protected lock methods are not exposed', () => equal(counter._lockInstance, undefined));
 
-// ------------------------------------------------------------------ callbacks (known gaps)
+// ------------------------------------------------------------------ callbacks
 const processor = wrapper.CreateProcessor();
-knownGap('Processor.SetProgressCallback', 'callbacks (functiontype parameters) are not generated', () => typeof processor.SetProgressCallback === 'function');
-knownGap('Processor.TransformAll', 'callbacks (functiontype parameters) are not generated', () => typeof processor.TransformAll === 'function');
-knownGap('Processor.AskCallback', 'callbacks (functiontype parameters) are not generated', () => typeof processor.AskCallback === 'function');
 test('Processor.Run without a callback', () => equal(processor.Run(), 3));
+test('Processor.SetProgressCallback (stored callback, enum and double arguments, bool result)', () => {
+	const seen = [];
+	processor.SetProgressCallback((progress, phase) => { seen.push([progress, phase.value]); return false; });
+	equal(processor.Run(), 3);
+	equal(JSON.stringify(seen), JSON.stringify([[0, 0], [0.5, 1], [1, 2]]));
+});
+test('Processor.SetProgressCallback: the callback can abort', () => {
+	let calls = 0;
+	processor.SetProgressCallback(() => { calls++; return calls >= 2; });
+	equal(processor.Run(), 2); equal(calls, 2);
+});
+test('Processor.SetProgressCallback replaces the previous callback', () => {
+	let first = 0, second = 0;
+	processor.SetProgressCallback(() => { first++; return false; });
+	processor.SetProgressCallback(() => { second++; return false; });
+	processor.Run();
+	equal(first, 0); equal(second, 3);
+});
+test('Processor.SetProgressCallback(null) removes the callback', () => {
+	processor.SetProgressCallback(() => true);
+	processor.SetProgressCallback(null);
+	equal(processor.Run(), 3);
+});
+test('Processor.TransformAll (immediate callback with an array argument)', () => {
+	const sum = processor.TransformAll((value) => value * 10, Uint32Array.from([1, 2, 3]));
+	equal(sum, 60n);
+});
+test('Processor.TransformAll without a callback throws', () => throwsError(() => processor.TransformAll(null, Uint32Array.from([1]))));
+test('Processor.AskCallback (callback type without user data)', () => {
+	equal(processor.AskCallback((input) => input > 1, 2), true);
+	equal(processor.AskCallback((input) => input > 1, 0.5), false);
+});
+test('Processor.Notify (string, struct, array and pointer arguments)', () => {
+	let received;
+	const accepted = processor.Notify((text, point, samples, address) => {
+		received = {
+			text, point: [point.get_Coordinates0(), point.get_Coordinates1(), point.get_Coordinates2()],
+			samples: Array.from(samples), isFloat32: samples instanceof Float32Array, address,
+		};
+		point.delete();
+		return true;
+	});
+	equal(accepted, true);
+	equal(received.text, 'hello'); sameArray(received.point, [1, 2, 3]); sameArray(received.samples, [1.5, 2.5]);
+	equal(received.isFloat32, true); equal(received.address, 4096n);
+});
+test('Processor.Query (several results are returned as an object)', () => {
+	equal(processor.Query((value) => ({ Doubled: value * 2, Known: true }), 21), 42);
+	equal(processor.Query((value) => ({ Doubled: value * 2, Known: false }), 21), 0);
+});
+test('Processor.TwoCallbacks (two callbacks, one user data)', () => {
+	equal(processor.TwoCallbacks((v) => v + 1, (v) => v > 5, 7), 1008n);
+	equal(processor.TwoCallbacks((v) => v + 1, (v) => v > 5, 3), 4n);
+});
+test('A callback that throws surfaces as an exception', () => throwsError(() => processor.TransformAll(() => { throw new Error('boom'); }, Uint32Array.from([1]))));
+test('Library still works after a callback threw', () => equal(processor.Run(), 3));
+knownGap('Processor.SetObjectCallback', 'callbacks with class parameters are not supported', () => typeof processor.SetObjectCallback === 'function');
 
 // ------------------------------------------------------------------ report
 console.log(`KitchenSink WASM: ${passed} passed, ${failures.length} failed, ${gaps.length} known gaps`);

@@ -42,6 +42,8 @@ private:
 
 	KitchenSink::ProgressCallback m_pProgressCallback = nullptr;
 	KitchenSink_pvoid m_pProgressUserData = nullptr;
+	KitchenSink::ObjectCallback m_pObjectCallback = nullptr;
+	KitchenSink_pvoid m_pObjectUserData = nullptr;
 
 protected:
 
@@ -67,6 +69,14 @@ public:
 	KitchenSink_uint64 TransformAll(const KitchenSink::TransformCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint64 nValuesBufferSize, const KitchenSink_uint32 * pValuesBuffer) override;
 
 	bool AskCallback(const KitchenSink::OutParamCallback pCallback, const KitchenSink_single fInput) override;
+
+	bool Notify(const KitchenSink::DescribeCallback pCallback, const KitchenSink_pvoid pUserData) override;
+
+	KitchenSink_uint32 Query(const KitchenSink::QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue) override;
+
+	KitchenSink_uint64 TwoCallbacks(const KitchenSink::TransformCallback pFirst, const KitchenSink::CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue) override;
+
+	void SetObjectCallback(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData) override;
 
 };
 

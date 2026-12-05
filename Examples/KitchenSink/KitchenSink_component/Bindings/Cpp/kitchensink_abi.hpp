@@ -882,7 +882,53 @@ KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_run(KitchenSink_Pro
 KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_transformall(KitchenSink_Processor pProcessor, KitchenSink::TransformCallback pCallback, KitchenSink_pvoid pUserData, KitchenSink_uint64 nValuesBufferSize, const KitchenSink_uint32 * pValuesBuffer, KitchenSink_uint64 * pSum);
 
 /**
-* Calls a callback that has an out parameter and returns what it answered
+* Calls the callback with the text hello, the point 1 2 3, the samples 1.5 and 2.5 and the address 4096
+*
+* @param[in] pProcessor - Processor instance.
+* @param[in] pCallback - the callback
+* @param[in] pUserData - opaque user data, passed to the callback
+* @param[out] pAccepted - what the callback answered
+* @return error code or 0 (success)
+*/
+KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_notify(KitchenSink_Processor pProcessor, KitchenSink::DescribeCallback pCallback, KitchenSink_pvoid pUserData, bool * pAccepted);
+
+/**
+* Calls a callback with several results
+*
+* @param[in] pProcessor - Processor instance.
+* @param[in] pCallback - the callback
+* @param[in] pUserData - opaque user data, passed to the callback
+* @param[in] nValue - value passed to the callback
+* @param[out] pResult - the doubled value if the callback knew it, otherwise 0
+* @return error code or 0 (success)
+*/
+KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_query(KitchenSink_Processor pProcessor, KitchenSink::QueryCallback pCallback, KitchenSink_pvoid pUserData, KitchenSink_uint32 nValue, KitchenSink_uint32 * pResult);
+
+/**
+* Two callbacks that share one user data (like lib3mf ReadFromCallback)
+*
+* @param[in] pProcessor - Processor instance.
+* @param[in] pFirst - called with Value
+* @param[in] pSecond - called with Value
+* @param[in] pUserData - opaque user data, passed to both callbacks
+* @param[in] nValue - value passed to the first callback
+* @param[out] pResult - result of the first callback plus 1000 if the second callback accepted Value
+* @return error code or 0 (success)
+*/
+KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_twocallbacks(KitchenSink_Processor pProcessor, KitchenSink::TransformCallback pFirst, KitchenSink::CheckCallback pSecond, KitchenSink_pvoid pUserData, KitchenSink_uint32 nValue, KitchenSink_uint64 * pResult);
+
+/**
+* A callback with a class parameter, not supported by every binding
+*
+* @param[in] pProcessor - Processor instance.
+* @param[in] pCallback - the callback
+* @param[in] pUserData - opaque user data, passed to the callback
+* @return error code or 0 (success)
+*/
+KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_setobjectcallback(KitchenSink_Processor pProcessor, KitchenSink::ObjectCallback pCallback, KitchenSink_pvoid pUserData);
+
+/**
+* Calls a callback that has no user data and an out parameter, and returns what it answered
 *
 * @param[in] pProcessor - Processor instance.
 * @param[in] pCallback - the callback

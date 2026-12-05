@@ -621,6 +621,10 @@ public:
 	inline void SetProgressCallback(const ProgressCallback pProgressCallback, const KitchenSink_pvoid pUserData);
 	inline KitchenSink_uint32 Run();
 	inline KitchenSink_uint64 TransformAll(const TransformCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint32> & ValuesBuffer);
+	inline bool Notify(const DescribeCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline KitchenSink_uint32 Query(const QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
+	inline KitchenSink_uint64 TwoCallbacks(const TransformCallback pFirst, const CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
+	inline void SetObjectCallback(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData);
 	inline bool AskCallback(const OutParamCallback pCallback, const KitchenSink_single fInput);
 };
 	
@@ -1985,7 +1989,62 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 	}
 	
 	/**
-	* CProcessor::AskCallback - Calls a callback that has an out parameter and returns what it answered
+	* CProcessor::Notify - Calls the callback with the text hello, the point 1 2 3, the samples 1.5 and 2.5 and the address 4096
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @return what the callback answered
+	*/
+	bool CProcessor::Notify(const DescribeCallback pCallback, const KitchenSink_pvoid pUserData)
+	{
+		bool resultAccepted = 0;
+		CheckError(kitchensink_processor_notify(m_pHandle, pCallback, pUserData, &resultAccepted), false);
+		
+		return resultAccepted;
+	}
+	
+	/**
+	* CProcessor::Query - Calls a callback with several results
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @param[in] nValue - value passed to the callback
+	* @return the doubled value if the callback knew it, otherwise 0
+	*/
+	KitchenSink_uint32 CProcessor::Query(const QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue)
+	{
+		KitchenSink_uint32 resultResult = 0;
+		CheckError(kitchensink_processor_query(m_pHandle, pCallback, pUserData, nValue, &resultResult), false);
+		
+		return resultResult;
+	}
+	
+	/**
+	* CProcessor::TwoCallbacks - Two callbacks that share one user data (like lib3mf ReadFromCallback)
+	* @param[in] pFirst - called with Value
+	* @param[in] pSecond - called with Value
+	* @param[in] pUserData - opaque user data, passed to both callbacks
+	* @param[in] nValue - value passed to the first callback
+	* @return result of the first callback plus 1000 if the second callback accepted Value
+	*/
+	KitchenSink_uint64 CProcessor::TwoCallbacks(const TransformCallback pFirst, const CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue)
+	{
+		KitchenSink_uint64 resultResult = 0;
+		CheckError(kitchensink_processor_twocallbacks(m_pHandle, pFirst, pSecond, pUserData, nValue, &resultResult), false);
+		
+		return resultResult;
+	}
+	
+	/**
+	* CProcessor::SetObjectCallback - A callback with a class parameter, not supported by every binding
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	*/
+	void CProcessor::SetObjectCallback(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData)
+	{
+		CheckError(kitchensink_processor_setobjectcallback(m_pHandle, pCallback, pUserData), false);
+	}
+	
+	/**
+	* CProcessor::AskCallback - Calls a callback that has no user data and an out parameter, and returns what it answered
 	* @param[in] pCallback - the callback
 	* @param[in] fInput - value that is passed to the callback
 	* @return the out parameter set by the callback

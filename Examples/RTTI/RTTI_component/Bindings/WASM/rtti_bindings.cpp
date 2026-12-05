@@ -17,6 +17,8 @@ Interface version: 1.0.0
 #include <string>
 #include <cstring>
 #include <stdexcept>
+#include <map>
+#include <memory>
 #include <emscripten.h>
 #include <emscripten/bind.h>
 #include "Cpp/rtti_implicit.hpp"

@@ -645,6 +645,10 @@ public:
 	inline void SetProgressCallback(const ProgressCallback pProgressCallback, const KitchenSink_pvoid pUserData);
 	inline KitchenSink_uint32 Run();
 	inline KitchenSink_uint64 TransformAll(const TransformCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint32> & ValuesBuffer);
+	inline bool Notify(const DescribeCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline KitchenSink_uint32 Query(const QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
+	inline KitchenSink_uint64 TwoCallbacks(const TransformCallback pFirst, const CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
+	inline void SetObjectCallback(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData);
 	inline bool AskCallback(const OutParamCallback pCallback, const KitchenSink_single fInput);
 };
 	
@@ -1046,6 +1050,10 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		pWrapperTable->m_Processor_SetProgressCallback = nullptr;
 		pWrapperTable->m_Processor_Run = nullptr;
 		pWrapperTable->m_Processor_TransformAll = nullptr;
+		pWrapperTable->m_Processor_Notify = nullptr;
+		pWrapperTable->m_Processor_Query = nullptr;
+		pWrapperTable->m_Processor_TwoCallbacks = nullptr;
+		pWrapperTable->m_Processor_SetObjectCallback = nullptr;
 		pWrapperTable->m_Processor_AskCallback = nullptr;
 		pWrapperTable->m_Counter_Increment = nullptr;
 		pWrapperTable->m_GetVersion = nullptr;
@@ -1765,6 +1773,42 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
 		#ifdef _WIN32
+		pWrapperTable->m_Processor_Notify = (PKitchenSinkProcessor_NotifyPtr) GetProcAddress(hLibrary, "kitchensink_processor_notify");
+		#else // _WIN32
+		pWrapperTable->m_Processor_Notify = (PKitchenSinkProcessor_NotifyPtr) dlsym(hLibrary, "kitchensink_processor_notify");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_Notify == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_Query = (PKitchenSinkProcessor_QueryPtr) GetProcAddress(hLibrary, "kitchensink_processor_query");
+		#else // _WIN32
+		pWrapperTable->m_Processor_Query = (PKitchenSinkProcessor_QueryPtr) dlsym(hLibrary, "kitchensink_processor_query");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_Query == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_TwoCallbacks = (PKitchenSinkProcessor_TwoCallbacksPtr) GetProcAddress(hLibrary, "kitchensink_processor_twocallbacks");
+		#else // _WIN32
+		pWrapperTable->m_Processor_TwoCallbacks = (PKitchenSinkProcessor_TwoCallbacksPtr) dlsym(hLibrary, "kitchensink_processor_twocallbacks");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_TwoCallbacks == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_SetObjectCallback = (PKitchenSinkProcessor_SetObjectCallbackPtr) GetProcAddress(hLibrary, "kitchensink_processor_setobjectcallback");
+		#else // _WIN32
+		pWrapperTable->m_Processor_SetObjectCallback = (PKitchenSinkProcessor_SetObjectCallbackPtr) dlsym(hLibrary, "kitchensink_processor_setobjectcallback");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_SetObjectCallback == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
 		pWrapperTable->m_Processor_AskCallback = (PKitchenSinkProcessor_AskCallbackPtr) GetProcAddress(hLibrary, "kitchensink_processor_askcallback");
 		#else // _WIN32
 		pWrapperTable->m_Processor_AskCallback = (PKitchenSinkProcessor_AskCallbackPtr) dlsym(hLibrary, "kitchensink_processor_askcallback");
@@ -2246,6 +2290,22 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		
 		eLookupError = (*pLookup)("kitchensink_processor_transformall", (void**)&(pWrapperTable->m_Processor_TransformAll));
 		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_TransformAll == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_notify", (void**)&(pWrapperTable->m_Processor_Notify));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_Notify == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_query", (void**)&(pWrapperTable->m_Processor_Query));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_Query == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_twocallbacks", (void**)&(pWrapperTable->m_Processor_TwoCallbacks));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_TwoCallbacks == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_setobjectcallback", (void**)&(pWrapperTable->m_Processor_SetObjectCallback));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_SetObjectCallback == nullptr) )
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
 		eLookupError = (*pLookup)("kitchensink_processor_askcallback", (void**)&(pWrapperTable->m_Processor_AskCallback));
@@ -3372,7 +3432,62 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 	}
 	
 	/**
-	* CProcessor::AskCallback - Calls a callback that has an out parameter and returns what it answered
+	* CProcessor::Notify - Calls the callback with the text hello, the point 1 2 3, the samples 1.5 and 2.5 and the address 4096
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @return what the callback answered
+	*/
+	bool CProcessor::Notify(const DescribeCallback pCallback, const KitchenSink_pvoid pUserData)
+	{
+		bool resultAccepted = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_Notify(m_pHandle, pCallback, pUserData, &resultAccepted), false);
+		
+		return resultAccepted;
+	}
+	
+	/**
+	* CProcessor::Query - Calls a callback with several results
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @param[in] nValue - value passed to the callback
+	* @return the doubled value if the callback knew it, otherwise 0
+	*/
+	KitchenSink_uint32 CProcessor::Query(const QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue)
+	{
+		KitchenSink_uint32 resultResult = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_Query(m_pHandle, pCallback, pUserData, nValue, &resultResult), false);
+		
+		return resultResult;
+	}
+	
+	/**
+	* CProcessor::TwoCallbacks - Two callbacks that share one user data (like lib3mf ReadFromCallback)
+	* @param[in] pFirst - called with Value
+	* @param[in] pSecond - called with Value
+	* @param[in] pUserData - opaque user data, passed to both callbacks
+	* @param[in] nValue - value passed to the first callback
+	* @return result of the first callback plus 1000 if the second callback accepted Value
+	*/
+	KitchenSink_uint64 CProcessor::TwoCallbacks(const TransformCallback pFirst, const CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue)
+	{
+		KitchenSink_uint64 resultResult = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_TwoCallbacks(m_pHandle, pFirst, pSecond, pUserData, nValue, &resultResult), false);
+		
+		return resultResult;
+	}
+	
+	/**
+	* CProcessor::SetObjectCallback - A callback with a class parameter, not supported by every binding
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	*/
+	void CProcessor::SetObjectCallback(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData)
+	{
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_SetObjectCallback(m_pHandle, pCallback, pUserData), false);
+	}
+	
+	/**
+	* CProcessor::AskCallback - Calls a callback that has no user data and an out parameter, and returns what it answered
 	* @param[in] pCallback - the callback
 	* @param[in] fInput - value that is passed to the callback
 	* @return the out parameter set by the callback

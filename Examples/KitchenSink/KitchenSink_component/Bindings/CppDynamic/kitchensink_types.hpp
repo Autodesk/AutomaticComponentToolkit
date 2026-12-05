@@ -243,6 +243,46 @@ namespace KitchenSink {
   */
   typedef void(*OutParamCallback)(KitchenSink_single, bool *);
   
+  /**
+  * DescribeCallback - Callback with string, struct, array and pointer arguments
+  *
+  * @param[out] pAccepted - Whether the data is accepted
+  * @param[in] pText - A string
+  * @param[in] pPoint - A struct
+  * @param[in] nSamplesBufferSize - Number of elements in buffer
+  * @param[in] pSamplesBuffer - single buffer of An array
+  * @param[in] pAddress - An opaque pointer that is not the user data
+  * @param[in] pUserData - Opaque user data
+  */
+  typedef void(*DescribeCallback)(bool *, const char *, const KitchenSink::sVec3 *, KitchenSink_uint64, const KitchenSink_single *, KitchenSink_pvoid, KitchenSink_pvoid);
+  
+  /**
+  * QueryCallback - Callback with several results
+  *
+  * @param[in] nValue - Input value
+  * @param[out] pDoubled - Twice the input value
+  * @param[out] pKnown - Whether the value is known
+  * @param[in] pUserData - Opaque user data
+  */
+  typedef void(*QueryCallback)(KitchenSink_uint32, KitchenSink_uint32 *, bool *, KitchenSink_pvoid);
+  
+  /**
+  * CheckCallback - Callback that accepts or rejects a value
+  *
+  * @param[in] nValue - Input value
+  * @param[in] pUserData - Opaque user data
+  * @param[out] pAccepted - Whether the value is accepted
+  */
+  typedef void(*CheckCallback)(KitchenSink_uint32, KitchenSink_pvoid, bool *);
+  
+  /**
+  * ObjectCallback - Callback with a class parameter
+  *
+  * @param[in] pInstance - Any object
+  * @param[in] pUserData - Opaque user data
+  */
+  typedef void(*ObjectCallback)(KitchenSink_Base, KitchenSink_pvoid);
+  
 } // namespace KitchenSink;
 
 // define legacy C-names for enums, structs and function types
@@ -260,5 +300,9 @@ typedef KitchenSink::sAllScalars sKitchenSinkAllScalars;
 typedef KitchenSink::ProgressCallback KitchenSinkProgressCallback;
 typedef KitchenSink::TransformCallback KitchenSinkTransformCallback;
 typedef KitchenSink::OutParamCallback KitchenSinkOutParamCallback;
+typedef KitchenSink::DescribeCallback KitchenSinkDescribeCallback;
+typedef KitchenSink::QueryCallback KitchenSinkQueryCallback;
+typedef KitchenSink::CheckCallback KitchenSinkCheckCallback;
+typedef KitchenSink::ObjectCallback KitchenSinkObjectCallback;
 
 #endif // __KITCHENSINK_TYPES_HEADER_CPP

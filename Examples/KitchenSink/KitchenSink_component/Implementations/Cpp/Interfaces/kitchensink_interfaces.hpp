@@ -1244,7 +1244,41 @@ public:
 	virtual KitchenSink_uint64 TransformAll(const KitchenSink::TransformCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint64 nValuesBufferSize, const KitchenSink_uint32 * pValuesBuffer) = 0;
 
 	/**
-	* IProcessor::AskCallback - Calls a callback that has an out parameter and returns what it answered
+	* IProcessor::Notify - Calls the callback with the text hello, the point 1 2 3, the samples 1.5 and 2.5 and the address 4096
+	* @param[in] pCallback - callback function
+	* @param[in] nUserData - opaque user data, passed to the callback
+	* @return what the callback answered
+	*/
+	virtual bool Notify(const KitchenSink::DescribeCallback pCallback, const KitchenSink_pvoid pUserData) = 0;
+
+	/**
+	* IProcessor::Query - Calls a callback with several results
+	* @param[in] pCallback - callback function
+	* @param[in] nUserData - opaque user data, passed to the callback
+	* @param[in] nValue - value passed to the callback
+	* @return the doubled value if the callback knew it, otherwise 0
+	*/
+	virtual KitchenSink_uint32 Query(const KitchenSink::QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue) = 0;
+
+	/**
+	* IProcessor::TwoCallbacks - Two callbacks that share one user data (like lib3mf ReadFromCallback)
+	* @param[in] pFirst - callback function
+	* @param[in] pSecond - callback function
+	* @param[in] nUserData - opaque user data, passed to both callbacks
+	* @param[in] nValue - value passed to the first callback
+	* @return result of the first callback plus 1000 if the second callback accepted Value
+	*/
+	virtual KitchenSink_uint64 TwoCallbacks(const KitchenSink::TransformCallback pFirst, const KitchenSink::CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue) = 0;
+
+	/**
+	* IProcessor::SetObjectCallback - A callback with a class parameter, not supported by every binding
+	* @param[in] pCallback - callback function
+	* @param[in] nUserData - opaque user data, passed to the callback
+	*/
+	virtual void SetObjectCallback(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData) = 0;
+
+	/**
+	* IProcessor::AskCallback - Calls a callback that has no user data and an out parameter, and returns what it answered
 	* @param[in] pCallback - callback function
 	* @param[in] fInput - value that is passed to the callback
 	* @return the out parameter set by the callback

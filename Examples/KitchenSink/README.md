@@ -29,4 +29,4 @@ IDL rules found while writing it: descriptions must start with a letter, and glo
 | Cpp, CppDynamic, CDynamic | generated, no test yet |
 | Others | add the binding to `KitchenSink.xml` and a test next to it |
 
-The C++ implementation under `KitchenSink_component/Implementations/Cpp` is hand-completed, so regenerating does not overwrite it. Callback tests are listed as known gaps in the WASM test until the WASM binding supports callbacks.
+The C++ implementation under `KitchenSink_component/Implementations/Cpp` is hand-completed, so regenerating does not overwrite it. When you add a method to `KitchenSink.xml`, add it to the stub by hand. Constructs that a binding does not support yet are listed as known gaps in its test and reported without failing the run (for WASM: callbacks with class parameters).

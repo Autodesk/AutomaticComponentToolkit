@@ -66,3 +66,41 @@ bool CProcessor::AskCallback(const KitchenSink::OutParamCallback pCallback, cons
 	return bAnswer;
 }
 
+bool CProcessor::Notify(const KitchenSink::DescribeCallback pCallback, const KitchenSink_pvoid pUserData)
+{
+	if (pCallback == nullptr)
+		throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDPARAM);
+	KitchenSink::sVec3 point = { { 1.0f, 2.0f, 3.0f } };
+	const KitchenSink_single samples[2] = { 1.5f, 2.5f };
+	bool bAccepted = false;
+	pCallback(&bAccepted, "hello", &point, 2, samples, reinterpret_cast<KitchenSink_pvoid>(static_cast<uintptr_t>(4096)), pUserData);
+	return bAccepted;
+}
+
+KitchenSink_uint32 CProcessor::Query(const KitchenSink::QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue)
+{
+	if (pCallback == nullptr)
+		throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDPARAM);
+	KitchenSink_uint32 nDoubled = 0;
+	bool bKnown = false;
+	pCallback(nValue, &nDoubled, &bKnown, pUserData);
+	return bKnown ? nDoubled : 0;
+}
+
+KitchenSink_uint64 CProcessor::TwoCallbacks(const KitchenSink::TransformCallback pFirst, const KitchenSink::CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue)
+{
+	if (pFirst == nullptr || pSecond == nullptr)
+		throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDPARAM);
+	KitchenSink_uint32 nTransformed = 0;
+	pFirst(nValue, pUserData, &nTransformed);
+	bool bAccepted = false;
+	pSecond(nValue, pUserData, &bAccepted);
+	return (KitchenSink_uint64)nTransformed + (bAccepted ? 1000 : 0);
+}
+
+void CProcessor::SetObjectCallback(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData)
+{
+	// stored only to have a method with a callback that takes a class parameter
+	m_pObjectCallback = pCallback;
+	m_pObjectUserData = pUserData;
+}
