@@ -648,7 +648,11 @@ public:
 	inline bool Notify(const DescribeCallback pCallback, const KitchenSink_pvoid pUserData);
 	inline KitchenSink_uint32 Query(const QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
 	inline KitchenSink_uint64 TwoCallbacks(const TransformCallback pFirst, const CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
-	inline void SetObjectCallback(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline KitchenSink_uint32 NotifyObject(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline KitchenSink_uint32 LendBuffer(const MemoryCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline void TransformBytes(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer);
+	inline void TransformBytesAnnounced(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer);
+	inline void FillValues(const FillCallback pCallback, const KitchenSink_uint32 nCount, std::vector<KitchenSink_uint32> & ValuesBuffer);
 	inline bool AskCallback(const OutParamCallback pCallback, const KitchenSink_single fInput);
 };
 	
@@ -1053,7 +1057,11 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		pWrapperTable->m_Processor_Notify = nullptr;
 		pWrapperTable->m_Processor_Query = nullptr;
 		pWrapperTable->m_Processor_TwoCallbacks = nullptr;
-		pWrapperTable->m_Processor_SetObjectCallback = nullptr;
+		pWrapperTable->m_Processor_NotifyObject = nullptr;
+		pWrapperTable->m_Processor_LendBuffer = nullptr;
+		pWrapperTable->m_Processor_TransformBytes = nullptr;
+		pWrapperTable->m_Processor_TransformBytesAnnounced = nullptr;
+		pWrapperTable->m_Processor_FillValues = nullptr;
 		pWrapperTable->m_Processor_AskCallback = nullptr;
 		pWrapperTable->m_Counter_Increment = nullptr;
 		pWrapperTable->m_GetVersion = nullptr;
@@ -1800,12 +1808,48 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
 		#ifdef _WIN32
-		pWrapperTable->m_Processor_SetObjectCallback = (PKitchenSinkProcessor_SetObjectCallbackPtr) GetProcAddress(hLibrary, "kitchensink_processor_setobjectcallback");
+		pWrapperTable->m_Processor_NotifyObject = (PKitchenSinkProcessor_NotifyObjectPtr) GetProcAddress(hLibrary, "kitchensink_processor_notifyobject");
 		#else // _WIN32
-		pWrapperTable->m_Processor_SetObjectCallback = (PKitchenSinkProcessor_SetObjectCallbackPtr) dlsym(hLibrary, "kitchensink_processor_setobjectcallback");
+		pWrapperTable->m_Processor_NotifyObject = (PKitchenSinkProcessor_NotifyObjectPtr) dlsym(hLibrary, "kitchensink_processor_notifyobject");
 		dlerror();
 		#endif // _WIN32
-		if (pWrapperTable->m_Processor_SetObjectCallback == nullptr)
+		if (pWrapperTable->m_Processor_NotifyObject == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_LendBuffer = (PKitchenSinkProcessor_LendBufferPtr) GetProcAddress(hLibrary, "kitchensink_processor_lendbuffer");
+		#else // _WIN32
+		pWrapperTable->m_Processor_LendBuffer = (PKitchenSinkProcessor_LendBufferPtr) dlsym(hLibrary, "kitchensink_processor_lendbuffer");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_LendBuffer == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_TransformBytes = (PKitchenSinkProcessor_TransformBytesPtr) GetProcAddress(hLibrary, "kitchensink_processor_transformbytes");
+		#else // _WIN32
+		pWrapperTable->m_Processor_TransformBytes = (PKitchenSinkProcessor_TransformBytesPtr) dlsym(hLibrary, "kitchensink_processor_transformbytes");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_TransformBytes == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_TransformBytesAnnounced = (PKitchenSinkProcessor_TransformBytesAnnouncedPtr) GetProcAddress(hLibrary, "kitchensink_processor_transformbytesannounced");
+		#else // _WIN32
+		pWrapperTable->m_Processor_TransformBytesAnnounced = (PKitchenSinkProcessor_TransformBytesAnnouncedPtr) dlsym(hLibrary, "kitchensink_processor_transformbytesannounced");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_TransformBytesAnnounced == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_FillValues = (PKitchenSinkProcessor_FillValuesPtr) GetProcAddress(hLibrary, "kitchensink_processor_fillvalues");
+		#else // _WIN32
+		pWrapperTable->m_Processor_FillValues = (PKitchenSinkProcessor_FillValuesPtr) dlsym(hLibrary, "kitchensink_processor_fillvalues");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_FillValues == nullptr)
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
 		#ifdef _WIN32
@@ -2304,8 +2348,24 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_TwoCallbacks == nullptr) )
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
-		eLookupError = (*pLookup)("kitchensink_processor_setobjectcallback", (void**)&(pWrapperTable->m_Processor_SetObjectCallback));
-		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_SetObjectCallback == nullptr) )
+		eLookupError = (*pLookup)("kitchensink_processor_notifyobject", (void**)&(pWrapperTable->m_Processor_NotifyObject));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_NotifyObject == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_lendbuffer", (void**)&(pWrapperTable->m_Processor_LendBuffer));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_LendBuffer == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_transformbytes", (void**)&(pWrapperTable->m_Processor_TransformBytes));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_TransformBytes == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_transformbytesannounced", (void**)&(pWrapperTable->m_Processor_TransformBytesAnnounced));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_TransformBytesAnnounced == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_fillvalues", (void**)&(pWrapperTable->m_Processor_FillValues));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_FillValues == nullptr) )
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
 		eLookupError = (*pLookup)("kitchensink_processor_askcallback", (void**)&(pWrapperTable->m_Processor_AskCallback));
@@ -3477,13 +3537,80 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 	}
 	
 	/**
-	* CProcessor::SetObjectCallback - A callback with a class parameter, not supported by every binding
+	* CProcessor::NotifyObject - Calls the callback with a new Counter that has the value 41, and returns the next value of that counter after the callback returned
 	* @param[in] pCallback - the callback
 	* @param[in] pUserData - opaque user data, passed to the callback
+	* @return next value of the counter after the callback returned
 	*/
-	void CProcessor::SetObjectCallback(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData)
+	KitchenSink_uint32 CProcessor::NotifyObject(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData)
 	{
-		CheckError(m_pWrapper->m_WrapperTable.m_Processor_SetObjectCallback(m_pHandle, pCallback, pUserData), false);
+		KitchenSink_uint32 resultValue = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_NotifyObject(m_pHandle, pCallback, pUserData, &resultValue), false);
+		
+		return resultValue;
+	}
+	
+	/**
+	* CProcessor::LendBuffer - Calls the callback with the address and the size of the four bytes 1 2 3 4, and returns their sum after the callback returned (the callback may change them)
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @return sum of the four bytes after the callback returned
+	*/
+	KitchenSink_uint32 CProcessor::LendBuffer(const MemoryCallback pCallback, const KitchenSink_pvoid pUserData)
+	{
+		KitchenSink_uint32 resultSum = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_LendBuffer(m_pHandle, pCallback, pUserData, &resultSum), false);
+		
+		return resultSum;
+	}
+	
+	/**
+	* CProcessor::TransformBytes - Asks the callback to transform the input bytes, with the two step protocol of the C library (size query, then data)
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @param[in] InputBuffer - bytes that are passed to the callback
+	* @param[out] OutputBuffer - bytes that the callback returned
+	*/
+	void CProcessor::TransformBytes(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer)
+	{
+		KitchenSink_uint64 nInputSize = InputBuffer.size();
+		KitchenSink_uint64 elementsNeededOutput = 0;
+		KitchenSink_uint64 elementsWrittenOutput = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_TransformBytes(m_pHandle, pCallback, pUserData, nInputSize, InputBuffer.data(), 0, &elementsNeededOutput, nullptr), false);
+		OutputBuffer.resize((size_t) elementsNeededOutput);
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_TransformBytes(m_pHandle, pCallback, pUserData, nInputSize, InputBuffer.data(), elementsNeededOutput, &elementsWrittenOutput, OutputBuffer.data()), false);
+	}
+	
+	/**
+	* CProcessor::TransformBytesAnnounced - Like TransformBytes, but the data call passes the number of input bytes as the capacity of the output buffer, which can be smaller than the size the callback announced (lib3mf does this when it wraps keys)
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @param[in] InputBuffer - bytes that are passed to the callback
+	* @param[out] OutputBuffer - bytes that the callback returned
+	*/
+	void CProcessor::TransformBytesAnnounced(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer)
+	{
+		KitchenSink_uint64 nInputSize = InputBuffer.size();
+		KitchenSink_uint64 elementsNeededOutput = 0;
+		KitchenSink_uint64 elementsWrittenOutput = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_TransformBytesAnnounced(m_pHandle, pCallback, pUserData, nInputSize, InputBuffer.data(), 0, &elementsNeededOutput, nullptr), false);
+		OutputBuffer.resize((size_t) elementsNeededOutput);
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_TransformBytesAnnounced(m_pHandle, pCallback, pUserData, nInputSize, InputBuffer.data(), elementsNeededOutput, &elementsWrittenOutput, OutputBuffer.data()), false);
+	}
+	
+	/**
+	* CProcessor::FillValues - Asks the callback for Count values, with the two step protocol of the C library
+	* @param[in] pCallback - the callback
+	* @param[in] nCount - number of values to ask for
+	* @param[out] ValuesBuffer - values that the callback returned
+	*/
+	void CProcessor::FillValues(const FillCallback pCallback, const KitchenSink_uint32 nCount, std::vector<KitchenSink_uint32> & ValuesBuffer)
+	{
+		KitchenSink_uint64 elementsNeededValues = 0;
+		KitchenSink_uint64 elementsWrittenValues = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_FillValues(m_pHandle, pCallback, nCount, 0, &elementsNeededValues, nullptr), false);
+		ValuesBuffer.resize((size_t) elementsNeededValues);
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_FillValues(m_pHandle, pCallback, nCount, elementsNeededValues, &elementsWrittenValues, ValuesBuffer.data()), false);
 	}
 	
 	/**

@@ -624,7 +624,11 @@ public:
 	inline bool Notify(const DescribeCallback pCallback, const KitchenSink_pvoid pUserData);
 	inline KitchenSink_uint32 Query(const QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
 	inline KitchenSink_uint64 TwoCallbacks(const TransformCallback pFirst, const CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
-	inline void SetObjectCallback(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline KitchenSink_uint32 NotifyObject(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline KitchenSink_uint32 LendBuffer(const MemoryCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline void TransformBytes(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer);
+	inline void TransformBytesAnnounced(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer);
+	inline void FillValues(const FillCallback pCallback, const KitchenSink_uint32 nCount, std::vector<KitchenSink_uint32> & ValuesBuffer);
 	inline bool AskCallback(const OutParamCallback pCallback, const KitchenSink_single fInput);
 };
 	
@@ -2034,13 +2038,80 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 	}
 	
 	/**
-	* CProcessor::SetObjectCallback - A callback with a class parameter, not supported by every binding
+	* CProcessor::NotifyObject - Calls the callback with a new Counter that has the value 41, and returns the next value of that counter after the callback returned
 	* @param[in] pCallback - the callback
 	* @param[in] pUserData - opaque user data, passed to the callback
+	* @return next value of the counter after the callback returned
 	*/
-	void CProcessor::SetObjectCallback(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData)
+	KitchenSink_uint32 CProcessor::NotifyObject(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData)
 	{
-		CheckError(kitchensink_processor_setobjectcallback(m_pHandle, pCallback, pUserData), false);
+		KitchenSink_uint32 resultValue = 0;
+		CheckError(kitchensink_processor_notifyobject(m_pHandle, pCallback, pUserData, &resultValue), false);
+		
+		return resultValue;
+	}
+	
+	/**
+	* CProcessor::LendBuffer - Calls the callback with the address and the size of the four bytes 1 2 3 4, and returns their sum after the callback returned (the callback may change them)
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @return sum of the four bytes after the callback returned
+	*/
+	KitchenSink_uint32 CProcessor::LendBuffer(const MemoryCallback pCallback, const KitchenSink_pvoid pUserData)
+	{
+		KitchenSink_uint32 resultSum = 0;
+		CheckError(kitchensink_processor_lendbuffer(m_pHandle, pCallback, pUserData, &resultSum), false);
+		
+		return resultSum;
+	}
+	
+	/**
+	* CProcessor::TransformBytes - Asks the callback to transform the input bytes, with the two step protocol of the C library (size query, then data)
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @param[in] InputBuffer - bytes that are passed to the callback
+	* @param[out] OutputBuffer - bytes that the callback returned
+	*/
+	void CProcessor::TransformBytes(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer)
+	{
+		KitchenSink_uint64 nInputSize = InputBuffer.size();
+		KitchenSink_uint64 elementsNeededOutput = 0;
+		KitchenSink_uint64 elementsWrittenOutput = 0;
+		CheckError(kitchensink_processor_transformbytes(m_pHandle, pCallback, pUserData, nInputSize, InputBuffer.data(), 0, &elementsNeededOutput, nullptr), false);
+		OutputBuffer.resize((size_t) elementsNeededOutput);
+		CheckError(kitchensink_processor_transformbytes(m_pHandle, pCallback, pUserData, nInputSize, InputBuffer.data(), elementsNeededOutput, &elementsWrittenOutput, OutputBuffer.data()), false);
+	}
+	
+	/**
+	* CProcessor::TransformBytesAnnounced - Like TransformBytes, but the data call passes the number of input bytes as the capacity of the output buffer, which can be smaller than the size the callback announced (lib3mf does this when it wraps keys)
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	* @param[in] InputBuffer - bytes that are passed to the callback
+	* @param[out] OutputBuffer - bytes that the callback returned
+	*/
+	void CProcessor::TransformBytesAnnounced(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer)
+	{
+		KitchenSink_uint64 nInputSize = InputBuffer.size();
+		KitchenSink_uint64 elementsNeededOutput = 0;
+		KitchenSink_uint64 elementsWrittenOutput = 0;
+		CheckError(kitchensink_processor_transformbytesannounced(m_pHandle, pCallback, pUserData, nInputSize, InputBuffer.data(), 0, &elementsNeededOutput, nullptr), false);
+		OutputBuffer.resize((size_t) elementsNeededOutput);
+		CheckError(kitchensink_processor_transformbytesannounced(m_pHandle, pCallback, pUserData, nInputSize, InputBuffer.data(), elementsNeededOutput, &elementsWrittenOutput, OutputBuffer.data()), false);
+	}
+	
+	/**
+	* CProcessor::FillValues - Asks the callback for Count values, with the two step protocol of the C library
+	* @param[in] pCallback - the callback
+	* @param[in] nCount - number of values to ask for
+	* @param[out] ValuesBuffer - values that the callback returned
+	*/
+	void CProcessor::FillValues(const FillCallback pCallback, const KitchenSink_uint32 nCount, std::vector<KitchenSink_uint32> & ValuesBuffer)
+	{
+		KitchenSink_uint64 elementsNeededValues = 0;
+		KitchenSink_uint64 elementsWrittenValues = 0;
+		CheckError(kitchensink_processor_fillvalues(m_pHandle, pCallback, nCount, 0, &elementsNeededValues, nullptr), false);
+		ValuesBuffer.resize((size_t) elementsNeededValues);
+		CheckError(kitchensink_processor_fillvalues(m_pHandle, pCallback, nCount, elementsNeededValues, &elementsWrittenValues, ValuesBuffer.data()), false);
 	}
 	
 	/**

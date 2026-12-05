@@ -139,6 +139,22 @@
 		<param name="Instance" type="class" class="Base" pass="in" description="Any object" />
 		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
 	</functiontype>
+	<functiontype name="MemoryCallback" description="Callback that gets the address and the size of a buffer as integers (like the lib3mf read and write callbacks)">
+		<param name="Address" type="uint64" pass="in" description="Address of the buffer" />
+		<param name="Size" type="uint64" pass="in" description="Number of bytes in the buffer" />
+		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
+	</functiontype>
+	<functiontype name="BufferCallback" description="Callback with an input array and an output array (like the lib3mf encryption callbacks)">
+		<param name="Input" type="basicarray" class="uint8" pass="in" description="Input bytes" />
+		<param name="Output" type="basicarray" class="uint8" pass="out" description="Output bytes" />
+		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
+		<param name="Status" type="uint64" pass="return" description="Number of bytes written, or zero on error" />
+	</functiontype>
+	<functiontype name="FillCallback" description="Callback with a class parameter and nothing but an output array">
+		<param name="Owner" type="class" class="Base" pass="in" description="The object that asks for the values" />
+		<param name="Count" type="uint32" pass="in" description="Number of values that are needed" />
+		<param name="Values" type="basicarray" class="uint32" pass="out" description="The values" />
+	</functiontype>
 
 	<!-- Classes -->
 	<class name="Base" description="Root class of all classes">
@@ -433,9 +449,32 @@
 			<param name="Value" type="uint32" pass="in" description="value passed to the first callback" />
 			<param name="Result" type="uint64" pass="return" description="result of the first callback plus 1000 if the second callback accepted Value" />
 		</method>
-		<method name="SetObjectCallback" description="A callback with a class parameter, not supported by every binding">
+		<method name="NotifyObject" description="Calls the callback with a new Counter that has the value 41, and returns the next value of that counter after the callback returned">
 			<param name="Callback" type="functiontype" class="ObjectCallback" pass="in" description="the callback" />
 			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+			<param name="Value" type="uint32" pass="return" description="next value of the counter after the callback returned" />
+		</method>
+		<method name="LendBuffer" description="Calls the callback with the address and the size of the four bytes 1 2 3 4, and returns their sum after the callback returned (the callback may change them)">
+			<param name="Callback" type="functiontype" class="MemoryCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+			<param name="Sum" type="uint32" pass="return" description="sum of the four bytes after the callback returned" />
+		</method>
+		<method name="TransformBytes" description="Asks the callback to transform the input bytes, with the two step protocol of the C library (size query, then data)">
+			<param name="Callback" type="functiontype" class="BufferCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+			<param name="Input" type="basicarray" class="uint8" pass="in" description="bytes that are passed to the callback" />
+			<param name="Output" type="basicarray" class="uint8" pass="out" description="bytes that the callback returned" />
+		</method>
+		<method name="TransformBytesAnnounced" description="Like TransformBytes, but the data call passes the number of input bytes as the capacity of the output buffer, which can be smaller than the size the callback announced (lib3mf does this when it wraps keys)">
+			<param name="Callback" type="functiontype" class="BufferCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+			<param name="Input" type="basicarray" class="uint8" pass="in" description="bytes that are passed to the callback" />
+			<param name="Output" type="basicarray" class="uint8" pass="out" description="bytes that the callback returned" />
+		</method>
+		<method name="FillValues" description="Asks the callback for Count values, with the two step protocol of the C library">
+			<param name="Callback" type="functiontype" class="FillCallback" pass="in" description="the callback" />
+			<param name="Count" type="uint32" pass="in" description="number of values to ask for" />
+			<param name="Values" type="basicarray" class="uint32" pass="out" description="values that the callback returned" />
 		</method>
 		<method name="AskCallback" description="Calls a callback that has no user data and an out parameter, and returns what it answered">
 			<param name="Callback" type="functiontype" class="OutParamCallback" pass="in" description="the callback" />

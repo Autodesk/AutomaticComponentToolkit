@@ -14,7 +14,7 @@ When you change a binding generator, generate `KitchenSink.xml` and run that bin
 | Structs | homogeneous numeric (`Vec3`, `Vec2`, `Triangle`, `Transform`), heterogeneous (`Mixed`, `Beam`), every scalar type (`AllScalars`), array members, non-square 2D members, enum and pointer members |
 | Arrays | `basicarray` of every element type as `in` and `out`, `structarray` of homogeneous and heterogeneous structs as `in` and `out`, empty arrays, large arrays |
 | Classes | three level hierarchy with two siblings, `class` and `optionalclass` as `in`, `out` and `return`, downcasting a returned base class, two class parameters |
-| Callbacks | `functiontype` with `return`, `out`, `enum`, `pointer` and `UserData` parameters |
+| Callbacks | `functiontype` with `return`, `out`, `enum`, `pointer`, `class`, array in and out, and `UserData` parameters, with and without user data, two callbacks sharing one user data |
 | Library | version, prerelease, build info, journal, injection and symbol lookup methods, global methods with plain, struct and array parameters, thread safety option, `disablestringoutcache`, a method without parameters, a method that always throws |
 
 Not covered on purpose: `importcomponent` (see `Examples/Injection`) and `enumarray` (no binding generates it).
@@ -29,4 +29,4 @@ IDL rules found while writing it: descriptions must start with a letter, and glo
 | Cpp, CppDynamic, CDynamic | generated, no test yet |
 | Others | add the binding to `KitchenSink.xml` and a test next to it |
 
-The C++ implementation under `KitchenSink_component/Implementations/Cpp` is hand-completed, so regenerating does not overwrite it. When you add a method to `KitchenSink.xml`, add it to the stub by hand. Constructs that a binding does not support yet are listed as known gaps in its test and reported without failing the run (for WASM: callbacks with class parameters).
+The C++ implementation under `KitchenSink_component/Implementations/Cpp` is hand-completed, so regenerating does not overwrite it. When you add a method to `KitchenSink.xml`, add it to the stub by hand. Constructs that a binding does not support yet are listed as known gaps in its test and reported without failing the run. The WASM test has none at the moment.

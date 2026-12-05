@@ -104,7 +104,11 @@ KitchenSinkResult InitKitchenSinkWrapperTable(sKitchenSinkDynamicWrapperTable * 
 	pWrapperTable->m_Processor_Notify = NULL;
 	pWrapperTable->m_Processor_Query = NULL;
 	pWrapperTable->m_Processor_TwoCallbacks = NULL;
-	pWrapperTable->m_Processor_SetObjectCallback = NULL;
+	pWrapperTable->m_Processor_NotifyObject = NULL;
+	pWrapperTable->m_Processor_LendBuffer = NULL;
+	pWrapperTable->m_Processor_TransformBytes = NULL;
+	pWrapperTable->m_Processor_TransformBytesAnnounced = NULL;
+	pWrapperTable->m_Processor_FillValues = NULL;
 	pWrapperTable->m_Processor_AskCallback = NULL;
 	pWrapperTable->m_Counter_Increment = NULL;
 	pWrapperTable->m_GetVersion = NULL;
@@ -855,12 +859,48 @@ KitchenSinkResult LoadKitchenSinkWrapperTable(sKitchenSinkDynamicWrapperTable * 
 		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 	
 	#ifdef _WIN32
-	pWrapperTable->m_Processor_SetObjectCallback = (PKitchenSinkProcessor_SetObjectCallbackPtr) GetProcAddress(hLibrary, "kitchensink_processor_setobjectcallback");
+	pWrapperTable->m_Processor_NotifyObject = (PKitchenSinkProcessor_NotifyObjectPtr) GetProcAddress(hLibrary, "kitchensink_processor_notifyobject");
 	#else // _WIN32
-	pWrapperTable->m_Processor_SetObjectCallback = (PKitchenSinkProcessor_SetObjectCallbackPtr) dlsym(hLibrary, "kitchensink_processor_setobjectcallback");
+	pWrapperTable->m_Processor_NotifyObject = (PKitchenSinkProcessor_NotifyObjectPtr) dlsym(hLibrary, "kitchensink_processor_notifyobject");
 	dlerror();
 	#endif // _WIN32
-	if (pWrapperTable->m_Processor_SetObjectCallback == NULL)
+	if (pWrapperTable->m_Processor_NotifyObject == NULL)
+		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+	
+	#ifdef _WIN32
+	pWrapperTable->m_Processor_LendBuffer = (PKitchenSinkProcessor_LendBufferPtr) GetProcAddress(hLibrary, "kitchensink_processor_lendbuffer");
+	#else // _WIN32
+	pWrapperTable->m_Processor_LendBuffer = (PKitchenSinkProcessor_LendBufferPtr) dlsym(hLibrary, "kitchensink_processor_lendbuffer");
+	dlerror();
+	#endif // _WIN32
+	if (pWrapperTable->m_Processor_LendBuffer == NULL)
+		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+	
+	#ifdef _WIN32
+	pWrapperTable->m_Processor_TransformBytes = (PKitchenSinkProcessor_TransformBytesPtr) GetProcAddress(hLibrary, "kitchensink_processor_transformbytes");
+	#else // _WIN32
+	pWrapperTable->m_Processor_TransformBytes = (PKitchenSinkProcessor_TransformBytesPtr) dlsym(hLibrary, "kitchensink_processor_transformbytes");
+	dlerror();
+	#endif // _WIN32
+	if (pWrapperTable->m_Processor_TransformBytes == NULL)
+		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+	
+	#ifdef _WIN32
+	pWrapperTable->m_Processor_TransformBytesAnnounced = (PKitchenSinkProcessor_TransformBytesAnnouncedPtr) GetProcAddress(hLibrary, "kitchensink_processor_transformbytesannounced");
+	#else // _WIN32
+	pWrapperTable->m_Processor_TransformBytesAnnounced = (PKitchenSinkProcessor_TransformBytesAnnouncedPtr) dlsym(hLibrary, "kitchensink_processor_transformbytesannounced");
+	dlerror();
+	#endif // _WIN32
+	if (pWrapperTable->m_Processor_TransformBytesAnnounced == NULL)
+		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+	
+	#ifdef _WIN32
+	pWrapperTable->m_Processor_FillValues = (PKitchenSinkProcessor_FillValuesPtr) GetProcAddress(hLibrary, "kitchensink_processor_fillvalues");
+	#else // _WIN32
+	pWrapperTable->m_Processor_FillValues = (PKitchenSinkProcessor_FillValuesPtr) dlsym(hLibrary, "kitchensink_processor_fillvalues");
+	dlerror();
+	#endif // _WIN32
+	if (pWrapperTable->m_Processor_FillValues == NULL)
 		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 	
 	#ifdef _WIN32

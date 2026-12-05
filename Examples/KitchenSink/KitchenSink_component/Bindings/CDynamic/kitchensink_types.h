@@ -301,5 +301,38 @@ typedef void(*KitchenSinkCheckCallback)(KitchenSink_uint32, KitchenSink_pvoid, b
 */
 typedef void(*KitchenSinkObjectCallback)(KitchenSink_Base, KitchenSink_pvoid);
 
+/**
+* KitchenSinkMemoryCallback - Callback that gets the address and the size of a buffer as integers (like the lib3mf read and write callbacks)
+*
+* @param[in] nAddress - Address of the buffer
+* @param[in] nSize - Number of bytes in the buffer
+* @param[in] pUserData - Opaque user data
+*/
+typedef void(*KitchenSinkMemoryCallback)(KitchenSink_uint64, KitchenSink_uint64, KitchenSink_pvoid);
+
+/**
+* KitchenSinkBufferCallback - Callback with an input array and an output array (like the lib3mf encryption callbacks)
+*
+* @param[in] nInputBufferSize - Number of elements in buffer
+* @param[in] pInputBuffer - uint8 buffer of Input bytes
+* @param[in] nOutputBufferSize - Number of elements in buffer
+* @param[out] pOutputNeededCount - will be filled with the count of the written elements, or needed buffer size.
+* @param[out] pOutputBuffer - uint8  buffer of Output bytes
+* @param[in] pUserData - Opaque user data
+* @param[out] pStatus - Number of bytes written, or zero on error
+*/
+typedef void(*KitchenSinkBufferCallback)(KitchenSink_uint64, const KitchenSink_uint8 *, const KitchenSink_uint64, KitchenSink_uint64*, KitchenSink_uint8 *, KitchenSink_pvoid, KitchenSink_uint64 *);
+
+/**
+* KitchenSinkFillCallback - Callback with a class parameter and nothing but an output array
+*
+* @param[in] pOwner - The object that asks for the values
+* @param[in] nCount - Number of values that are needed
+* @param[in] nValuesBufferSize - Number of elements in buffer
+* @param[out] pValuesNeededCount - will be filled with the count of the written elements, or needed buffer size.
+* @param[out] pValuesBuffer - uint32  buffer of The values
+*/
+typedef void(*KitchenSinkFillCallback)(KitchenSink_Base, KitchenSink_uint32, const KitchenSink_uint64, KitchenSink_uint64*, KitchenSink_uint32 *);
+
 
 #endif // __KITCHENSINK_TYPES_HEADER

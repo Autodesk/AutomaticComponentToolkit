@@ -42,8 +42,6 @@ private:
 
 	KitchenSink::ProgressCallback m_pProgressCallback = nullptr;
 	KitchenSink_pvoid m_pProgressUserData = nullptr;
-	KitchenSink::ObjectCallback m_pObjectCallback = nullptr;
-	KitchenSink_pvoid m_pObjectUserData = nullptr;
 
 protected:
 
@@ -76,7 +74,15 @@ public:
 
 	KitchenSink_uint64 TwoCallbacks(const KitchenSink::TransformCallback pFirst, const KitchenSink::CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue) override;
 
-	void SetObjectCallback(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData) override;
+	KitchenSink_uint32 NotifyObject(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData) override;
+
+	KitchenSink_uint32 LendBuffer(const KitchenSink::MemoryCallback pCallback, const KitchenSink_pvoid pUserData) override;
+
+	void TransformBytes(const KitchenSink::BufferCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint64 nInputBufferSize, const KitchenSink_uint8 * pInputBuffer, KitchenSink_uint64 nOutputBufferSize, KitchenSink_uint64* pOutputNeededCount, KitchenSink_uint8 * pOutputBuffer) override;
+
+	void TransformBytesAnnounced(const KitchenSink::BufferCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint64 nInputBufferSize, const KitchenSink_uint8 * pInputBuffer, KitchenSink_uint64 nOutputBufferSize, KitchenSink_uint64* pOutputNeededCount, KitchenSink_uint8 * pOutputBuffer) override;
+
+	void FillValues(const KitchenSink::FillCallback pCallback, const KitchenSink_uint32 nCount, KitchenSink_uint64 nValuesBufferSize, KitchenSink_uint64* pValuesNeededCount, KitchenSink_uint32 * pValuesBuffer) override;
 
 };
 

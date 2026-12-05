@@ -1271,11 +1271,54 @@ public:
 	virtual KitchenSink_uint64 TwoCallbacks(const KitchenSink::TransformCallback pFirst, const KitchenSink::CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue) = 0;
 
 	/**
-	* IProcessor::SetObjectCallback - A callback with a class parameter, not supported by every binding
+	* IProcessor::NotifyObject - Calls the callback with a new Counter that has the value 41, and returns the next value of that counter after the callback returned
 	* @param[in] pCallback - callback function
 	* @param[in] nUserData - opaque user data, passed to the callback
+	* @return next value of the counter after the callback returned
 	*/
-	virtual void SetObjectCallback(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData) = 0;
+	virtual KitchenSink_uint32 NotifyObject(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData) = 0;
+
+	/**
+	* IProcessor::LendBuffer - Calls the callback with the address and the size of the four bytes 1 2 3 4, and returns their sum after the callback returned (the callback may change them)
+	* @param[in] pCallback - callback function
+	* @param[in] nUserData - opaque user data, passed to the callback
+	* @return sum of the four bytes after the callback returned
+	*/
+	virtual KitchenSink_uint32 LendBuffer(const KitchenSink::MemoryCallback pCallback, const KitchenSink_pvoid pUserData) = 0;
+
+	/**
+	* IProcessor::TransformBytes - Asks the callback to transform the input bytes, with the two step protocol of the C library (size query, then data)
+	* @param[in] pCallback - callback function
+	* @param[in] nUserData - opaque user data, passed to the callback
+	* @param[in] nInputBufferSize - Number of elements in buffer
+	* @param[in] pInputBuffer - bytes that are passed to the callback
+	* @param[in] nOutputBufferSize - Number of elements in buffer
+	* @param[out] pOutputNeededCount - will be filled with the count of the written structs, or needed buffer size.
+	* @param[out] pOutputBuffer - uint8 buffer of bytes that the callback returned
+	*/
+	virtual void TransformBytes(const KitchenSink::BufferCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint64 nInputBufferSize, const KitchenSink_uint8 * pInputBuffer, KitchenSink_uint64 nOutputBufferSize, KitchenSink_uint64* pOutputNeededCount, KitchenSink_uint8 * pOutputBuffer) = 0;
+
+	/**
+	* IProcessor::TransformBytesAnnounced - Like TransformBytes, but the data call passes the number of input bytes as the capacity of the output buffer, which can be smaller than the size the callback announced (lib3mf does this when it wraps keys)
+	* @param[in] pCallback - callback function
+	* @param[in] nUserData - opaque user data, passed to the callback
+	* @param[in] nInputBufferSize - Number of elements in buffer
+	* @param[in] pInputBuffer - bytes that are passed to the callback
+	* @param[in] nOutputBufferSize - Number of elements in buffer
+	* @param[out] pOutputNeededCount - will be filled with the count of the written structs, or needed buffer size.
+	* @param[out] pOutputBuffer - uint8 buffer of bytes that the callback returned
+	*/
+	virtual void TransformBytesAnnounced(const KitchenSink::BufferCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint64 nInputBufferSize, const KitchenSink_uint8 * pInputBuffer, KitchenSink_uint64 nOutputBufferSize, KitchenSink_uint64* pOutputNeededCount, KitchenSink_uint8 * pOutputBuffer) = 0;
+
+	/**
+	* IProcessor::FillValues - Asks the callback for Count values, with the two step protocol of the C library
+	* @param[in] pCallback - callback function
+	* @param[in] nCount - number of values to ask for
+	* @param[in] nValuesBufferSize - Number of elements in buffer
+	* @param[out] pValuesNeededCount - will be filled with the count of the written structs, or needed buffer size.
+	* @param[out] pValuesBuffer - uint32 buffer of values that the callback returned
+	*/
+	virtual void FillValues(const KitchenSink::FillCallback pCallback, const KitchenSink_uint32 nCount, KitchenSink_uint64 nValuesBufferSize, KitchenSink_uint64* pValuesNeededCount, KitchenSink_uint32 * pValuesBuffer) = 0;
 
 	/**
 	* IProcessor::AskCallback - Calls a callback that has no user data and an out parameter, and returns what it answered

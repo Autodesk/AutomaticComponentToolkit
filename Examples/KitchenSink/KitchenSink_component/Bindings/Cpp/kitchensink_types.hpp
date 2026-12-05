@@ -283,6 +283,39 @@ namespace KitchenSink {
   */
   typedef void(*ObjectCallback)(KitchenSink_Base, KitchenSink_pvoid);
   
+  /**
+  * MemoryCallback - Callback that gets the address and the size of a buffer as integers (like the lib3mf read and write callbacks)
+  *
+  * @param[in] nAddress - Address of the buffer
+  * @param[in] nSize - Number of bytes in the buffer
+  * @param[in] pUserData - Opaque user data
+  */
+  typedef void(*MemoryCallback)(KitchenSink_uint64, KitchenSink_uint64, KitchenSink_pvoid);
+  
+  /**
+  * BufferCallback - Callback with an input array and an output array (like the lib3mf encryption callbacks)
+  *
+  * @param[in] nInputBufferSize - Number of elements in buffer
+  * @param[in] pInputBuffer - uint8 buffer of Input bytes
+  * @param[in] nOutputBufferSize - Number of elements in buffer
+  * @param[out] pOutputNeededCount - will be filled with the count of the written elements, or needed buffer size.
+  * @param[out] pOutputBuffer - uint8  buffer of Output bytes
+  * @param[in] pUserData - Opaque user data
+  * @param[out] pStatus - Number of bytes written, or zero on error
+  */
+  typedef void(*BufferCallback)(KitchenSink_uint64, const KitchenSink_uint8 *, const KitchenSink_uint64, KitchenSink_uint64*, KitchenSink_uint8 *, KitchenSink_pvoid, KitchenSink_uint64 *);
+  
+  /**
+  * FillCallback - Callback with a class parameter and nothing but an output array
+  *
+  * @param[in] pOwner - The object that asks for the values
+  * @param[in] nCount - Number of values that are needed
+  * @param[in] nValuesBufferSize - Number of elements in buffer
+  * @param[out] pValuesNeededCount - will be filled with the count of the written elements, or needed buffer size.
+  * @param[out] pValuesBuffer - uint32  buffer of The values
+  */
+  typedef void(*FillCallback)(KitchenSink_Base, KitchenSink_uint32, const KitchenSink_uint64, KitchenSink_uint64*, KitchenSink_uint32 *);
+  
 } // namespace KitchenSink;
 
 // define legacy C-names for enums, structs and function types
@@ -304,5 +337,8 @@ typedef KitchenSink::DescribeCallback KitchenSinkDescribeCallback;
 typedef KitchenSink::QueryCallback KitchenSinkQueryCallback;
 typedef KitchenSink::CheckCallback KitchenSinkCheckCallback;
 typedef KitchenSink::ObjectCallback KitchenSinkObjectCallback;
+typedef KitchenSink::MemoryCallback KitchenSinkMemoryCallback;
+typedef KitchenSink::BufferCallback KitchenSinkBufferCallback;
+typedef KitchenSink::FillCallback KitchenSinkFillCallback;
 
 #endif // __KITCHENSINK_TYPES_HEADER_CPP

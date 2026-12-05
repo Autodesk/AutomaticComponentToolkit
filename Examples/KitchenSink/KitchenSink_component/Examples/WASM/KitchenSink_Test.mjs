@@ -371,7 +371,73 @@ test('Processor.TwoCallbacks (two callbacks, one user data)', () => {
 });
 test('A callback that throws surfaces as an exception', () => throwsError(() => processor.TransformAll(() => { throw new Error('boom'); }, Uint32Array.from([1]))));
 test('Library still works after a callback threw', () => equal(processor.Run(), 3));
-knownGap('Processor.SetObjectCallback', 'callbacks with class parameters are not supported', () => typeof processor.SetObjectCallback === 'function');
+test('Processor.NotifyObject (class argument arrives as its dynamic type)', () => {
+	let kind;
+	const next = processor.NotifyObject((instance) => {
+		kind = instance.constructor.name;
+		equal(instance.Increment(), 42);
+		instance.delete();
+	});
+	equal(kind, 'CCounter'); equal(next, 43);
+});
+test('Processor.NotifyObject: the object outlives the callback when kept', () => {
+	let kept;
+	processor.NotifyObject((instance) => { kept = instance; });
+	equal(kept.Increment(), 43);    // the library already used 42 for its own Increment after the callback
+	kept.delete();
+});
+test('Processor.NotifyObject without a callback throws', () => throwsError(() => processor.NotifyObject(null)));
+test('Processor.LendBuffer (ReadMemory and WriteMemory on an address received by a callback)', () => {
+	let seen;
+	const sum = processor.LendBuffer((address, size) => {
+		seen = Array.from(mod.ReadMemory(address, Number(size)));
+		mod.WriteMemory(address, Uint8Array.from([10, 20, 30, 40]));
+	});
+	sameArray(seen, [1, 2, 3, 4]); equal(sum, 100);
+});
+test('ReadMemory returns a copy that survives memory growth', () => {
+	let copy;
+	processor.LendBuffer((address, size) => { copy = mod.ReadMemory(address, Number(size)); });
+	const big = wrapper.GlobalCountUp ? wrapper.GlobalCountUp(2000000) : null; // forces the heap to grow
+	sameArray(Array.from(copy), [1, 2, 3, 4]);
+});
+test('Processor.TransformBytes (input array, out array, status, two step protocol)', () => {
+	const calls = [];
+	const result = processor.TransformBytes((input) => {
+		calls.push(input.length);
+		return { Output: input.map((b) => b + 1), Status: input.length };
+	}, Uint8Array.from([1, 2, 3]));
+	sameArray(Array.from(result.Output), [2, 3, 4]);
+	equal(result.Output instanceof Uint8Array, true);
+	equal(calls.length >= 2, true); // the size is asked for before the data is fetched, so the callback runs more than once
+});
+test('Processor.TransformBytesAnnounced (capacity smaller than the announced size)', () => {
+	const result = processor.TransformBytesAnnounced(() => ({ Output: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), Status: 8 }), Uint8Array.from([9, 9, 9]));
+	sameArray(Array.from(result.Output), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+test('Processor.TransformBytes with an empty result', () => {
+	const result = processor.TransformBytes(() => ({ Output: new Uint8Array(0), Status: 0 }), Uint8Array.from([1]));
+	equal(result.Output.length, 0);
+});
+test('Processor.TransformBytes accepts a plain array as the out value', () => {
+	const result = processor.TransformBytes(() => ({ Output: [9, 8], Status: 2 }), Uint8Array.from([1]));
+	sameArray(Array.from(result.Output), [9, 8]);
+});
+test('Processor.TransformBytes: status zero with data is an error', () => throwsError(() => processor.TransformBytes(() => ({ Output: [1], Status: 0 }), Uint8Array.from([1]))));
+test('Processor.FillValues (class argument and a single out array result)', () => {
+	let ownerKind;
+	const values = processor.FillValues((owner, count) => {
+		ownerKind = owner.constructor.name;
+		owner.delete();
+		return Uint32Array.from({ length: count }, (_, i) => i * i);
+	}, 5);
+	sameArray(Array.from(values.Values || values), [0, 1, 4, 9, 16]);
+	equal(ownerKind, 'CProcessor');
+});
+test('Processor.FillValues with 100000 values', () => {
+	const values = processor.FillValues((owner, count) => { owner.delete(); return new Uint32Array(count).fill(7); }, 100000);
+	equal((values.Values || values).length, 100000);
+});
 
 // ------------------------------------------------------------------ report
 console.log(`KitchenSink WASM: ${passed} passed, ${failures.length} failed, ${gaps.length} known gaps`);

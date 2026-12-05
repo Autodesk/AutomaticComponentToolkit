@@ -2863,21 +2863,165 @@ KitchenSinkResult kitchensink_processor_twocallbacks(KitchenSink_Processor pProc
 	}
 }
 
-KitchenSinkResult kitchensink_processor_setobjectcallback(KitchenSink_Processor pProcessor, KitchenSinkObjectCallback pCallback, KitchenSink_pvoid pUserData)
+KitchenSinkResult kitchensink_processor_notifyobject(KitchenSink_Processor pProcessor, KitchenSinkObjectCallback pCallback, KitchenSink_pvoid pUserData, KitchenSink_uint32 * pValue)
 {
 	IBase* pIBaseClass = (IBase *)pProcessor;
 
 	PKitchenSinkInterfaceJournalEntry pJournalEntry;
 	try {
 		if (m_GlobalJournal.get() != nullptr)  {
-			pJournalEntry = m_GlobalJournal->beginClassMethod(pProcessor, "Processor", "SetObjectCallback");
+			pJournalEntry = m_GlobalJournal->beginClassMethod(pProcessor, "Processor", "NotifyObject");
 			pJournalEntry->addPointerParameter("UserData", pUserData);
 		}
+		if (pValue == nullptr)
+			throw EKitchenSinkInterfaceException (KITCHENSINK_ERROR_INVALIDPARAM);
 		IProcessor* pIProcessor = dynamic_cast<IProcessor*>(pIBaseClass);
 		if (!pIProcessor)
 			throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDCAST);
 		
-		pIProcessor->SetObjectCallback(pCallback, pUserData);
+		*pValue = pIProcessor->NotifyObject(pCallback, pUserData);
+
+		if (pJournalEntry.get() != nullptr) {
+			pJournalEntry->addUInt32Result("Value", *pValue);
+			pJournalEntry->writeSuccess();
+		}
+		return KITCHENSINK_SUCCESS;
+	}
+	catch (EKitchenSinkInterfaceException & Exception) {
+		return handleKitchenSinkException(pIBaseClass, Exception, pJournalEntry.get());
+	}
+	catch (std::exception & StdException) {
+		return handleStdException(pIBaseClass, StdException, pJournalEntry.get());
+	}
+	catch (...) {
+		return handleUnhandledException(pIBaseClass, pJournalEntry.get());
+	}
+}
+
+KitchenSinkResult kitchensink_processor_lendbuffer(KitchenSink_Processor pProcessor, KitchenSinkMemoryCallback pCallback, KitchenSink_pvoid pUserData, KitchenSink_uint32 * pSum)
+{
+	IBase* pIBaseClass = (IBase *)pProcessor;
+
+	PKitchenSinkInterfaceJournalEntry pJournalEntry;
+	try {
+		if (m_GlobalJournal.get() != nullptr)  {
+			pJournalEntry = m_GlobalJournal->beginClassMethod(pProcessor, "Processor", "LendBuffer");
+			pJournalEntry->addPointerParameter("UserData", pUserData);
+		}
+		if (pSum == nullptr)
+			throw EKitchenSinkInterfaceException (KITCHENSINK_ERROR_INVALIDPARAM);
+		IProcessor* pIProcessor = dynamic_cast<IProcessor*>(pIBaseClass);
+		if (!pIProcessor)
+			throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDCAST);
+		
+		*pSum = pIProcessor->LendBuffer(pCallback, pUserData);
+
+		if (pJournalEntry.get() != nullptr) {
+			pJournalEntry->addUInt32Result("Sum", *pSum);
+			pJournalEntry->writeSuccess();
+		}
+		return KITCHENSINK_SUCCESS;
+	}
+	catch (EKitchenSinkInterfaceException & Exception) {
+		return handleKitchenSinkException(pIBaseClass, Exception, pJournalEntry.get());
+	}
+	catch (std::exception & StdException) {
+		return handleStdException(pIBaseClass, StdException, pJournalEntry.get());
+	}
+	catch (...) {
+		return handleUnhandledException(pIBaseClass, pJournalEntry.get());
+	}
+}
+
+KitchenSinkResult kitchensink_processor_transformbytes(KitchenSink_Processor pProcessor, KitchenSinkBufferCallback pCallback, KitchenSink_pvoid pUserData, KitchenSink_uint64 nInputBufferSize, const KitchenSink_uint8 * pInputBuffer, const KitchenSink_uint64 nOutputBufferSize, KitchenSink_uint64* pOutputNeededCount, KitchenSink_uint8 * pOutputBuffer)
+{
+	IBase* pIBaseClass = (IBase *)pProcessor;
+
+	PKitchenSinkInterfaceJournalEntry pJournalEntry;
+	try {
+		if (m_GlobalJournal.get() != nullptr)  {
+			pJournalEntry = m_GlobalJournal->beginClassMethod(pProcessor, "Processor", "TransformBytes");
+			pJournalEntry->addPointerParameter("UserData", pUserData);
+		}
+		if ( (!pInputBuffer) && (nInputBufferSize>0))
+			throw EKitchenSinkInterfaceException (KITCHENSINK_ERROR_INVALIDPARAM);
+		if ((!pOutputBuffer) && !(pOutputNeededCount))
+			throw EKitchenSinkInterfaceException (KITCHENSINK_ERROR_INVALIDPARAM);
+		IProcessor* pIProcessor = dynamic_cast<IProcessor*>(pIBaseClass);
+		if (!pIProcessor)
+			throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDCAST);
+		
+		pIProcessor->TransformBytes(pCallback, pUserData, nInputBufferSize, pInputBuffer, nOutputBufferSize, pOutputNeededCount, pOutputBuffer);
+
+		if (pJournalEntry.get() != nullptr) {
+			pJournalEntry->writeSuccess();
+		}
+		return KITCHENSINK_SUCCESS;
+	}
+	catch (EKitchenSinkInterfaceException & Exception) {
+		return handleKitchenSinkException(pIBaseClass, Exception, pJournalEntry.get());
+	}
+	catch (std::exception & StdException) {
+		return handleStdException(pIBaseClass, StdException, pJournalEntry.get());
+	}
+	catch (...) {
+		return handleUnhandledException(pIBaseClass, pJournalEntry.get());
+	}
+}
+
+KitchenSinkResult kitchensink_processor_transformbytesannounced(KitchenSink_Processor pProcessor, KitchenSinkBufferCallback pCallback, KitchenSink_pvoid pUserData, KitchenSink_uint64 nInputBufferSize, const KitchenSink_uint8 * pInputBuffer, const KitchenSink_uint64 nOutputBufferSize, KitchenSink_uint64* pOutputNeededCount, KitchenSink_uint8 * pOutputBuffer)
+{
+	IBase* pIBaseClass = (IBase *)pProcessor;
+
+	PKitchenSinkInterfaceJournalEntry pJournalEntry;
+	try {
+		if (m_GlobalJournal.get() != nullptr)  {
+			pJournalEntry = m_GlobalJournal->beginClassMethod(pProcessor, "Processor", "TransformBytesAnnounced");
+			pJournalEntry->addPointerParameter("UserData", pUserData);
+		}
+		if ( (!pInputBuffer) && (nInputBufferSize>0))
+			throw EKitchenSinkInterfaceException (KITCHENSINK_ERROR_INVALIDPARAM);
+		if ((!pOutputBuffer) && !(pOutputNeededCount))
+			throw EKitchenSinkInterfaceException (KITCHENSINK_ERROR_INVALIDPARAM);
+		IProcessor* pIProcessor = dynamic_cast<IProcessor*>(pIBaseClass);
+		if (!pIProcessor)
+			throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDCAST);
+		
+		pIProcessor->TransformBytesAnnounced(pCallback, pUserData, nInputBufferSize, pInputBuffer, nOutputBufferSize, pOutputNeededCount, pOutputBuffer);
+
+		if (pJournalEntry.get() != nullptr) {
+			pJournalEntry->writeSuccess();
+		}
+		return KITCHENSINK_SUCCESS;
+	}
+	catch (EKitchenSinkInterfaceException & Exception) {
+		return handleKitchenSinkException(pIBaseClass, Exception, pJournalEntry.get());
+	}
+	catch (std::exception & StdException) {
+		return handleStdException(pIBaseClass, StdException, pJournalEntry.get());
+	}
+	catch (...) {
+		return handleUnhandledException(pIBaseClass, pJournalEntry.get());
+	}
+}
+
+KitchenSinkResult kitchensink_processor_fillvalues(KitchenSink_Processor pProcessor, KitchenSinkFillCallback pCallback, KitchenSink_uint32 nCount, const KitchenSink_uint64 nValuesBufferSize, KitchenSink_uint64* pValuesNeededCount, KitchenSink_uint32 * pValuesBuffer)
+{
+	IBase* pIBaseClass = (IBase *)pProcessor;
+
+	PKitchenSinkInterfaceJournalEntry pJournalEntry;
+	try {
+		if (m_GlobalJournal.get() != nullptr)  {
+			pJournalEntry = m_GlobalJournal->beginClassMethod(pProcessor, "Processor", "FillValues");
+			pJournalEntry->addUInt32Parameter("Count", nCount);
+		}
+		if ((!pValuesBuffer) && !(pValuesNeededCount))
+			throw EKitchenSinkInterfaceException (KITCHENSINK_ERROR_INVALIDPARAM);
+		IProcessor* pIProcessor = dynamic_cast<IProcessor*>(pIBaseClass);
+		if (!pIProcessor)
+			throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDCAST);
+		
+		pIProcessor->FillValues(pCallback, nCount, nValuesBufferSize, pValuesNeededCount, pValuesBuffer);
 
 		if (pJournalEntry.get() != nullptr) {
 			pJournalEntry->writeSuccess();
@@ -3133,8 +3277,16 @@ KitchenSinkResult KitchenSink::Impl::KitchenSink_GetProcAddress (const char * pP
 		*ppProcAddress = (void*) &kitchensink_processor_query;
 	if (sProcName == "kitchensink_processor_twocallbacks") 
 		*ppProcAddress = (void*) &kitchensink_processor_twocallbacks;
-	if (sProcName == "kitchensink_processor_setobjectcallback") 
-		*ppProcAddress = (void*) &kitchensink_processor_setobjectcallback;
+	if (sProcName == "kitchensink_processor_notifyobject") 
+		*ppProcAddress = (void*) &kitchensink_processor_notifyobject;
+	if (sProcName == "kitchensink_processor_lendbuffer") 
+		*ppProcAddress = (void*) &kitchensink_processor_lendbuffer;
+	if (sProcName == "kitchensink_processor_transformbytes") 
+		*ppProcAddress = (void*) &kitchensink_processor_transformbytes;
+	if (sProcName == "kitchensink_processor_transformbytesannounced") 
+		*ppProcAddress = (void*) &kitchensink_processor_transformbytesannounced;
+	if (sProcName == "kitchensink_processor_fillvalues") 
+		*ppProcAddress = (void*) &kitchensink_processor_fillvalues;
 	if (sProcName == "kitchensink_processor_askcallback") 
 		*ppProcAddress = (void*) &kitchensink_processor_askcallback;
 	if (sProcName == "kitchensink_counter_increment") 

@@ -61,6 +61,8 @@ def main():
         if not p.exists():
             sys.exit(f"fatal: missing source: {p}")
 
+    emxx = find_prog("em++")   # before the temporary directory exists, so a missing toolchain leaves nothing behind
+
     # temp build dir
     build_dir = script_dir / f"build_{uuid.uuid4().hex[:12]}"
     build_dir.mkdir(parents=True, exist_ok=True)
@@ -68,8 +70,6 @@ def main():
     target_js = build_dir / f"{wasm_base}.js"
     out_js = script_dir / f"{wasm_base}.js"
     out_wasm = script_dir / f"{wasm_base}.wasm"
-
-    emxx = find_prog("em++")
 
     compile_flags = [
         "-std=c++17",
@@ -90,6 +90,7 @@ def main():
         "-sEXCEPTION_CATCHING_ALLOWED=['*']",
         "-sASSERTIONS=1",
         "--no-entry",
+        "--emit-tsd", str(build_dir / f"{wasm_base}.d.ts"),
     ]
 
     cmd = [str(emxx)] + compile_flags + ["-o", str(target_js)]
@@ -112,6 +113,9 @@ def main():
 
     shutil.copy2(built_js, out_js)
     shutil.copy2(built_wasm, out_wasm)
+    built_dts = build_dir / f"{wasm_base}.d.ts"
+    if built_dts.exists():
+        shutil.copy2(built_dts, script_dir / built_dts.name)   # TypeScript declarations
 
     try:
         shutil.rmtree(build_dir)

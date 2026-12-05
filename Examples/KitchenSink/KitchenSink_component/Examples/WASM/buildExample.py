@@ -61,6 +61,8 @@ def main():
         if not p.exists():
             sys.exit(f"fatal: missing source: {p}")
 
+    emxx = find_prog("em++")   # before the temporary directory exists, so a missing toolchain leaves nothing behind
+
     # temp build dir
     build_dir = script_dir / f"build_{uuid.uuid4().hex[:12]}"
     build_dir.mkdir(parents=True, exist_ok=True)
@@ -68,8 +70,6 @@ def main():
     target_js = build_dir / f"{wasm_base}.js"
     out_js = script_dir / f"{wasm_base}.js"
     out_wasm = script_dir / f"{wasm_base}.wasm"
-
-    emxx = find_prog("em++")
 
     compile_flags = [
         "-std=c++17",

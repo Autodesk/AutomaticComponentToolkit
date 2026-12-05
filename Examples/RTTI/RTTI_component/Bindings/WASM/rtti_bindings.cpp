@@ -16,6 +16,8 @@ Interface version: 1.0.0
 #include <vector>
 #include <string>
 #include <cstring>
+#include <algorithm>
+#include <exception>
 #include <stdexcept>
 #include <map>
 #include <memory>
@@ -71,7 +73,7 @@ static uint64_t wrap_Wrapper_GetSymbolLookupMethod(CWrapper &self) {
 static emscripten::val wrap_AnimalIterator_GetNextOptinalAnimal(CAnimalIterator &self) {
     emscripten::val output = emscripten::val::object();
     PAnimal Animal;
-    bool return_value = self.GetNextOptinalAnimal(Animal);
+    auto return_value = self.GetNextOptinalAnimal(Animal);
     output.set("return", return_value);
     output.set("Animal", Animal);
     return output;
@@ -80,7 +82,7 @@ static emscripten::val wrap_AnimalIterator_GetNextOptinalAnimal(CAnimalIterator 
 static emscripten::val wrap_AnimalIterator_GetNextMandatoryAnimal(CAnimalIterator &self) {
     emscripten::val output = emscripten::val::object();
     PAnimal Animal;
-    bool return_value = self.GetNextMandatoryAnimal(Animal);
+    auto return_value = self.GetNextMandatoryAnimal(Animal);
     output.set("return", return_value);
     output.set("Animal", Animal);
     return output;
@@ -101,7 +103,7 @@ static emscripten::val wrap_Wrapper_GetVersion(CWrapper &self) {
 static emscripten::val wrap_Wrapper_GetLastError(CWrapper &self, PBase& Instance) {
     emscripten::val output = emscripten::val::object();
     std::string ErrorMessage;
-    bool return_value = self.GetLastError(classParam(Instance), ErrorMessage);
+    auto return_value = self.GetLastError(classParam(Instance), ErrorMessage);
     output.set("return", return_value);
     output.set("ErrorMessage", ErrorMessage);
     return output;
