@@ -1,0 +1,79 @@
+/*++
+
+Copyright (C) 2025 Automatic Component Toolkit Developers
+
+All rights reserved.
+This component only exists to exercise bindings.
+
+Abstract: This is the class declaration of CProcessor
+
+*/
+
+
+#ifndef __KITCHENSINK_PROCESSOR
+#define __KITCHENSINK_PROCESSOR
+
+#include "kitchensink_interfaces.hpp"
+
+// Parent classes
+#include "kitchensink_base.hpp"
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4250)
+#endif
+
+// Include custom headers here.
+
+
+namespace KitchenSink {
+namespace Impl {
+
+
+/*************************************************************************************************************************
+ Class declaration of CProcessor 
+**************************************************************************************************************************/
+
+class CProcessor : public virtual IProcessor, public virtual CBase {
+private:
+
+	/**
+	* Put private members here.
+	*/
+
+	KitchenSink::ProgressCallback m_pProgressCallback = nullptr;
+	KitchenSink_pvoid m_pProgressUserData = nullptr;
+
+protected:
+
+	/**
+	* Put protected members here.
+	*/
+
+public:
+
+	/**
+	* Put additional public members here. They will not be visible in the external API.
+	*/
+
+
+	/**
+	* Public member functions to implement.
+	*/
+
+	void SetProgressCallback(const KitchenSink::ProgressCallback pProgressCallback, const KitchenSink_pvoid pUserData) override;
+
+	KitchenSink_uint32 Run() override;
+
+	KitchenSink_uint64 TransformAll(const KitchenSink::TransformCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint64 nValuesBufferSize, const KitchenSink_uint32 * pValuesBuffer) override;
+
+	bool AskCallback(const KitchenSink::OutParamCallback pCallback, const KitchenSink_single fInput) override;
+
+};
+
+} // namespace Impl
+} // namespace KitchenSink
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+#endif // __KITCHENSINK_PROCESSOR

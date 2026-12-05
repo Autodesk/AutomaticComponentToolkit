@@ -1,0 +1,479 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+	KitchenSink: a deliberately artificial component that uses every construct the
+	Automatic Component Toolkit IDL supports (and every construct lib3mf relies on).
+	Its only purpose is to be a test bed for bindings and implementations: every
+	binding generated from this file should compile, and the tests under
+	KitchenSink_component/Examples/<Language> should pass for it.
+
+	Not covered on purpose: importcomponent (see Examples/Injection) and enumarray
+	(no binding generates it, see docs).
+-->
+<component xmlns="http://schemas.autodesk.com/netfabb/automaticcomponenttoolkit/2018"
+	libraryname="Kitchen Sink Test Library" namespace="KitchenSink" copyright="Automatic Component Toolkit Developers" year="2025" basename="kitchensink"
+	version="1.2.3-alpha+test">
+	<license>
+		<line value="All rights reserved." />
+		<line value="This component only exists to exercise bindings." />
+	</license>
+
+	<bindings>
+		<binding language="Cpp" indentation="tabs" />
+		<binding language="CppDynamic" indentation="tabs" />
+		<binding language="CDynamic" indentation="tabs" />
+		<binding language="WASM" indentation="tabs" />
+	</bindings>
+	<implementations>
+		<implementation language="Cpp" indentation="tabs" />
+	</implementations>
+
+	<errors>
+		<error name="NOTIMPLEMENTED" code="1" description="functionality not implemented" />
+		<error name="INVALIDPARAM" code="2" description="an invalid parameter was passed" />
+		<error name="INVALIDCAST" code="3" description="a type cast failed" />
+		<error name="BUFFERTOOSMALL" code="4" description="a provided buffer is too small" />
+		<error name="GENERICEXCEPTION" code="5" description="a generic exception occurred" />
+		<error name="COULDNOTLOADLIBRARY" code="6" description="the library could not be loaded" />
+		<error name="COULDNOTFINDLIBRARYEXPORT" code="7" description="a required exported symbol could not be found in the library" />
+		<error name="INCOMPATIBLEBINARYVERSION" code="8" description="the version of the binary interface does not match the bindings interface" />
+		<error name="CALLBACKABORTED" code="9" description="a callback asked to abort the operation" />
+		<error name="NOTHINGTOREAD" code="10" description="there is nothing to read" />
+	</errors>
+
+	<!-- Enums: contiguous, with gaps and with a non-zero start -->
+	<enum name="Color" description="A plain enumeration">
+		<option name="Red" value="0" />
+		<option name="Green" value="1" />
+		<option name="Blue" value="2" />
+	</enum>
+	<enum name="Level" description="An enumeration with gaps and a non-zero start">
+		<option name="Low" value="1" />
+		<option name="Medium" value="10" />
+		<option name="High" value="100" />
+	</enum>
+	<enum name="Phase" description="Used as progress identifier in callbacks">
+		<option name="Started" value="0" />
+		<option name="Running" value="1" />
+		<option name="Finished" value="2" />
+	</enum>
+
+	<!-- Structs -->
+	<struct name="Vec3" description="Homogeneous struct, one array member (like lib3mf Position)">
+		<member name="Coordinates" type="single" rows="3" />
+	</struct>
+	<struct name="Vec2" description="Homogeneous struct with two floats (like lib3mf Position2D)">
+		<member name="Coordinates" type="single" rows="2" />
+	</struct>
+	<struct name="Triangle" description="Homogeneous struct with three indices (like lib3mf Triangle)">
+		<member name="Indices" type="uint32" rows="3" />
+	</struct>
+	<struct name="Transform" description="Non-square 2D member (like lib3mf Transform)">
+		<member name="Fields" type="single" rows="4" columns="3" />
+	</struct>
+	<struct name="Scalar" description="A struct with one scalar member">
+		<member name="Value" type="double" />
+	</struct>
+	<struct name="Mixed" description="Heterogeneous struct with scalars, a bool and an enum">
+		<member name="Id" type="uint32" />
+		<member name="Weight" type="double" />
+		<member name="Active" type="bool" />
+		<member name="Tint" type="enum" class="Color" />
+	</struct>
+	<struct name="Beam" description="Heterogeneous struct with array members and an enum array (like lib3mf Beam)">
+		<member name="Indices" type="uint32" rows="2" />
+		<member name="Radii" type="double" rows="2" />
+		<member name="CapModes" type="enum" class="Level" rows="2" />
+	</struct>
+	<struct name="AllScalars" description="One member of every scalar type">
+		<member name="BoolValue" type="bool" />
+		<member name="UInt8Value" type="uint8" />
+		<member name="UInt16Value" type="uint16" />
+		<member name="UInt32Value" type="uint32" />
+		<member name="UInt64Value" type="uint64" />
+		<member name="Int8Value" type="int8" />
+		<member name="Int16Value" type="int16" />
+		<member name="Int32Value" type="int32" />
+		<member name="Int64Value" type="int64" />
+		<member name="SingleValue" type="single" />
+		<member name="DoubleValue" type="double" />
+		<member name="PointerValue" type="pointer" />
+	</struct>
+
+	<!-- Callbacks -->
+	<functiontype name="ProgressCallback" description="Reports progress and returns whether to abort (like lib3mf ProgressCallback)">
+		<param name="Abort" type="bool" pass="return" description="Whether the operation should be aborted" />
+		<param name="ProgressValue" type="double" pass="in" description="Progress between 0 and 1" />
+		<param name="ProgressPhase" type="enum" class="Phase" pass="in" description="Phase of the operation" />
+		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
+	</functiontype>
+	<functiontype name="TransformCallback" description="Maps an integer to another integer">
+		<param name="Value" type="uint32" pass="in" description="Input value" />
+		<param name="UserData" type="pointer" pass="in" description="Opaque user data" />
+		<param name="Result" type="uint32" pass="return" description="Transformed value" />
+	</functiontype>
+	<functiontype name="OutParamCallback" description="Callback with an out parameter (like the Primes callback)">
+		<param name="Input" type="single" pass="in" description="Input" />
+		<param name="ShouldStop" type="bool" pass="out" description="Out parameter" />
+	</functiontype>
+
+	<!-- Classes -->
+	<class name="Base" description="Root class of all classes">
+		<method name="ClassTypeId" description="Get Class Type Id">
+			<param name="ClassTypeId" type="uint64" pass="return" description="Class type as a 64 bits integer" />
+		</method>
+	</class>
+
+	<class name="Scalars" parent="Base" description="Scalar and string parameters in every direction">
+		<method name="AddAll" description="Passes in every scalar type and returns a checksum">
+			<param name="BoolValue" type="bool" pass="in" description="in" />
+			<param name="UInt8Value" type="uint8" pass="in" description="in" />
+			<param name="UInt16Value" type="uint16" pass="in" description="in" />
+			<param name="UInt32Value" type="uint32" pass="in" description="in" />
+			<param name="UInt64Value" type="uint64" pass="in" description="in" />
+			<param name="Int8Value" type="int8" pass="in" description="in" />
+			<param name="Int16Value" type="int16" pass="in" description="in" />
+			<param name="Int32Value" type="int32" pass="in" description="in" />
+			<param name="Int64Value" type="int64" pass="in" description="in" />
+			<param name="SingleValue" type="single" pass="in" description="in" />
+			<param name="DoubleValue" type="double" pass="in" description="in" />
+			<param name="Sum" type="double" pass="return" description="Sum of all values (bool counts as 1 or 0)" />
+		</method>
+		<method name="EchoAll" description="Returns every scalar type through an out parameter, unchanged">
+			<param name="BoolValue" type="bool" pass="in" description="in" />
+			<param name="UInt8Value" type="uint8" pass="in" description="in" />
+			<param name="UInt16Value" type="uint16" pass="in" description="in" />
+			<param name="UInt32Value" type="uint32" pass="in" description="in" />
+			<param name="UInt64Value" type="uint64" pass="in" description="in" />
+			<param name="Int8Value" type="int8" pass="in" description="in" />
+			<param name="Int16Value" type="int16" pass="in" description="in" />
+			<param name="Int32Value" type="int32" pass="in" description="in" />
+			<param name="Int64Value" type="int64" pass="in" description="in" />
+			<param name="SingleValue" type="single" pass="in" description="in" />
+			<param name="DoubleValue" type="double" pass="in" description="in" />
+			<param name="OutBoolValue" type="bool" pass="out" description="out" />
+			<param name="OutUInt8Value" type="uint8" pass="out" description="out" />
+			<param name="OutUInt16Value" type="uint16" pass="out" description="out" />
+			<param name="OutUInt32Value" type="uint32" pass="out" description="out" />
+			<param name="OutUInt64Value" type="uint64" pass="out" description="out" />
+			<param name="OutInt8Value" type="int8" pass="out" description="out" />
+			<param name="OutInt16Value" type="int16" pass="out" description="out" />
+			<param name="OutInt32Value" type="int32" pass="out" description="out" />
+			<param name="OutInt64Value" type="int64" pass="out" description="out" />
+			<param name="OutSingleValue" type="single" pass="out" description="out" />
+			<param name="OutDoubleValue" type="double" pass="out" description="out" />
+		</method>
+		<method name="NegateBool" description="Bool as in and return">
+			<param name="Value" type="bool" pass="in" description="in" />
+			<param name="Negated" type="bool" pass="return" description="negated value" />
+		</method>
+		<method name="EchoUInt64" description="Unsigned 64 bit integers need BigInt in JavaScript">
+			<param name="Value" type="uint64" pass="in" description="in" />
+			<param name="Result" type="uint64" pass="return" description="same value" />
+		</method>
+		<method name="EchoInt64" description="Signed 64 bit integer">
+			<param name="Value" type="int64" pass="in" description="in" />
+			<param name="Result" type="int64" pass="return" description="same value" />
+		</method>
+		<method name="EchoPointer" description="Opaque pointer values are passed as 64 bit integers">
+			<param name="Value" type="pointer" pass="in" description="in" />
+			<param name="Result" type="pointer" pass="return" description="same value" />
+		</method>
+		<method name="EchoPointerOut" description="Opaque pointer as out parameter">
+			<param name="Value" type="pointer" pass="in" description="in" />
+			<param name="Result" type="pointer" pass="out" description="same value" />
+		</method>
+		<method name="Concat" description="Strings as in, out and return">
+			<param name="Left" type="string" pass="in" description="first string" />
+			<param name="Right" type="string" pass="in" description="second string" />
+			<param name="Joined" type="string" pass="out" description="Left + Right" />
+			<param name="Length" type="uint32" pass="return" description="length of the joined string" />
+		</method>
+		<method name="EchoString" description="String as return value" disablestringoutcache="true">
+			<param name="Value" type="string" pass="in" description="in" />
+			<param name="Result" type="string" pass="return" description="same value" />
+		</method>
+		<method name="ThrowError" description="Always fails with the given error">
+			<param name="Fail" type="bool" pass="in" description="if false, returns normally" />
+		</method>
+		<method name="NoParams" description="A method without any parameter" />
+	</class>
+
+	<class name="Enums" parent="Base" description="Enum parameters">
+		<method name="NextColor" description="Enum as in and return">
+			<param name="Value" type="enum" class="Color" pass="in" description="in" />
+			<param name="Next" type="enum" class="Color" pass="return" description="next color (wraps around)" />
+		</method>
+		<method name="EchoLevel" description="Enum as in and out">
+			<param name="Value" type="enum" class="Level" pass="in" description="in" />
+			<param name="Result" type="enum" class="Level" pass="out" description="same value" />
+		</method>
+	</class>
+
+	<class name="Structs" parent="Base" description="Struct and struct array parameters">
+		<method name="ScaleVec3" description="Struct as in and return">
+			<param name="Value" type="struct" class="Vec3" pass="in" description="in" />
+			<param name="Factor" type="single" pass="in" description="factor" />
+			<param name="Result" type="struct" class="Vec3" pass="return" description="scaled vector" />
+		</method>
+		<method name="EchoMixed" description="Heterogeneous struct as in and out">
+			<param name="Value" type="struct" class="Mixed" pass="in" description="in" />
+			<param name="Result" type="struct" class="Mixed" pass="out" description="same value" />
+		</method>
+		<method name="EchoBeam" description="Struct with array members and enum array">
+			<param name="Value" type="struct" class="Beam" pass="in" description="in" />
+			<param name="Result" type="struct" class="Beam" pass="return" description="same value" />
+		</method>
+		<method name="EchoAllScalars" description="Struct with every scalar type">
+			<param name="Value" type="struct" class="AllScalars" pass="in" description="in" />
+			<param name="Result" type="struct" class="AllScalars" pass="out" description="same value" />
+		</method>
+		<method name="IdentityTransform" description="Struct with a non-square 2D member">
+			<param name="Result" type="struct" class="Transform" pass="return" description="identity matrix (diagonal 1)" />
+		</method>
+		<method name="DoubleTransform" description="Non-square 2D struct in and out">
+			<param name="Value" type="struct" class="Transform" pass="in" description="in" />
+			<param name="Sum" type="single" pass="out" description="sum of all fields" />
+			<param name="Result" type="struct" class="Transform" pass="return" description="same value, fields multiplied by two" />
+		</method>
+	</class>
+
+	<class name="Arrays" parent="Base" description="Basic array and struct array parameters in every direction and element type">
+		<method name="SumUInt8" description="basicarray in"><param name="Values" type="basicarray" class="uint8" pass="in" description="in" /><param name="Sum" type="uint64" pass="return" description="sum" /></method>
+		<method name="SumUInt16" description="basicarray in"><param name="Values" type="basicarray" class="uint16" pass="in" description="in" /><param name="Sum" type="uint64" pass="return" description="sum" /></method>
+		<method name="SumUInt32" description="basicarray in"><param name="Values" type="basicarray" class="uint32" pass="in" description="in" /><param name="Sum" type="uint64" pass="return" description="sum" /></method>
+		<method name="SumUInt64" description="basicarray in"><param name="Values" type="basicarray" class="uint64" pass="in" description="in" /><param name="Sum" type="uint64" pass="return" description="sum" /></method>
+		<method name="SumInt8" description="basicarray in"><param name="Values" type="basicarray" class="int8" pass="in" description="in" /><param name="Sum" type="int64" pass="return" description="sum" /></method>
+		<method name="SumInt16" description="basicarray in"><param name="Values" type="basicarray" class="int16" pass="in" description="in" /><param name="Sum" type="int64" pass="return" description="sum" /></method>
+		<method name="SumInt32" description="basicarray in"><param name="Values" type="basicarray" class="int32" pass="in" description="in" /><param name="Sum" type="int64" pass="return" description="sum" /></method>
+		<method name="SumInt64" description="basicarray in"><param name="Values" type="basicarray" class="int64" pass="in" description="in" /><param name="Sum" type="int64" pass="return" description="sum" /></method>
+		<method name="SumSingle" description="basicarray in"><param name="Values" type="basicarray" class="single" pass="in" description="in" /><param name="Sum" type="double" pass="return" description="sum" /></method>
+		<method name="SumDouble" description="basicarray in"><param name="Values" type="basicarray" class="double" pass="in" description="in" /><param name="Sum" type="double" pass="return" description="sum" /></method>
+
+		<method name="CountUpUInt8" description="basicarray out counting from 0 to Count-1"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="uint8" pass="out" description="out" /></method>
+		<method name="CountUpUInt16" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="uint16" pass="out" description="out" /></method>
+		<method name="CountUpUInt32" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="uint32" pass="out" description="out" /></method>
+		<method name="CountUpUInt64" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="uint64" pass="out" description="out" /></method>
+		<method name="CountUpInt8" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="int8" pass="out" description="out" /></method>
+		<method name="CountUpInt16" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="int16" pass="out" description="out" /></method>
+		<method name="CountUpInt32" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="int32" pass="out" description="out" /></method>
+		<method name="CountUpInt64" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="int64" pass="out" description="out" /></method>
+		<method name="CountUpSingle" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="single" pass="out" description="out" /></method>
+		<method name="CountUpDouble" description="basicarray out"><param name="Count" type="uint32" pass="in" description="number of elements" /><param name="Values" type="basicarray" class="double" pass="out" description="out" /></method>
+
+		<method name="ReverseUInt8" description="basicarray in and out together">
+			<param name="Values" type="basicarray" class="uint8" pass="in" description="in" />
+			<param name="Reversed" type="basicarray" class="uint8" pass="out" description="reversed order" />
+			<param name="Count" type="uint32" pass="return" description="number of elements" />
+		</method>
+
+		<method name="SumVec3" description="structarray in (homogeneous float struct)">
+			<param name="Values" type="structarray" class="Vec3" pass="in" description="in" />
+			<param name="Sum" type="struct" class="Vec3" pass="return" description="component-wise sum" />
+		</method>
+		<method name="MakeVec3Grid" description="structarray out (homogeneous float struct)">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="structarray" class="Vec3" pass="out" description="element i is (i, 2i, 3i)" />
+		</method>
+		<method name="MakeVec2Grid" description="structarray out (two floats)">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="structarray" class="Vec2" pass="out" description="element i is (i, 2i)" />
+		</method>
+		<method name="MakeTriangles" description="structarray out (three uint32)">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="structarray" class="Triangle" pass="out" description="element i is (i, i+1, i+2)" />
+		</method>
+		<method name="SumTriangles" description="structarray in (three uint32)">
+			<param name="Values" type="structarray" class="Triangle" pass="in" description="in" />
+			<param name="Sum" type="uint64" pass="return" description="sum of all indices" />
+		</method>
+		<method name="MakeTransforms" description="structarray out (2D members)">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="structarray" class="Transform" pass="out" description="element i has all fields set to i" />
+		</method>
+		<method name="MakeMixed" description="structarray out (heterogeneous struct)">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="structarray" class="Mixed" pass="out" description="element i: Id=i, Weight=i/2, Active=i is odd, Tint=i mod 3" />
+		</method>
+		<method name="SumMixedWeights" description="structarray in (heterogeneous struct)">
+			<param name="Values" type="structarray" class="Mixed" pass="in" description="in" />
+			<param name="Sum" type="double" pass="return" description="sum of Weight where Active" />
+		</method>
+		<method name="MakeBeams" description="structarray out (array members and enum arrays)">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="structarray" class="Beam" pass="out" description="element i: Indices=(i,i+1), Radii=(1,2), CapModes=(Low,High)" />
+		</method>
+		<method name="MakeAllScalars" description="structarray out (every scalar type)">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="structarray" class="AllScalars" pass="out" description="every member of element i is i (bool: i is odd)" />
+		</method>
+		<method name="EmptyVec3" description="structarray out that is empty">
+			<param name="Values" type="structarray" class="Vec3" pass="out" description="no elements" />
+		</method>
+		<method name="EmptyUInt32" description="basicarray out that is empty">
+			<param name="Values" type="basicarray" class="uint32" pass="out" description="no elements" />
+		</method>
+	</class>
+
+	<class name="Shape" parent="Base" description="Root of a three level class hierarchy">
+		<method name="GetName" description="Name of the concrete shape">
+			<param name="Name" type="string" pass="return" description="name" />
+		</method>
+		<method name="GetCorners" description="Number of corners">
+			<param name="Corners" type="uint32" pass="return" description="number of corners" />
+		</method>
+	</class>
+	<class name="Polygon" parent="Shape" description="Second level">
+		<method name="SetSideLength" description="Sets the length of all sides">
+			<param name="Length" type="double" pass="in" description="length" />
+		</method>
+		<method name="GetPerimeter" description="Perimeter">
+			<param name="Perimeter" type="double" pass="return" description="perimeter" />
+		</method>
+	</class>
+	<class name="Square" parent="Polygon" description="Third level">
+		<method name="GetArea" description="Area">
+			<param name="Area" type="double" pass="return" description="area" />
+		</method>
+	</class>
+	<class name="Triangle3" parent="Polygon" description="Second sibling on the third level">
+		<method name="GetHeight" description="Height of an equilateral triangle">
+			<param name="Height" type="double" pass="return" description="height" />
+		</method>
+	</class>
+
+	<class name="Factory" parent="Base" description="Class parameters in every direction">
+		<method name="CreateSquare" description="class as return">
+			<param name="SideLength" type="double" pass="in" description="side length" />
+			<param name="Instance" type="class" class="Square" pass="return" description="new square" />
+		</method>
+		<method name="CreateShape" description="Returns the base class, the binding has to downcast to the concrete type">
+			<param name="Corners" type="uint32" pass="in" description="Use 3 for a triangle or 4 for a square" />
+			<param name="Instance" type="class" class="Shape" pass="return" description="new shape" />
+		</method>
+		<method name="CreateTriangle" description="class as out parameter">
+			<param name="SideLength" type="double" pass="in" description="side length" />
+			<param name="Instance" type="class" class="Triangle3" pass="out" description="new triangle" />
+		</method>
+		<method name="Describe" description="class as in parameter, accepts any shape (upcast)">
+			<param name="Instance" type="class" class="Shape" pass="in" description="any shape" />
+			<param name="Description" type="string" pass="return" description="name and corner count" />
+		</method>
+		<method name="MaybeCreateSquare" description="optionalclass as return">
+			<param name="Create" type="bool" pass="in" description="if false returns nothing" />
+			<param name="Instance" type="optionalclass" class="Square" pass="return" description="new square or nothing" />
+		</method>
+		<method name="MaybeCreateShape" description="optionalclass as out parameter">
+			<param name="Create" type="bool" pass="in" description="if false returns nothing" />
+			<param name="Instance" type="optionalclass" class="Shape" pass="out" description="new shape or nothing" />
+		</method>
+		<method name="IsNothing" description="optionalclass as in parameter">
+			<param name="Instance" type="optionalclass" class="Shape" pass="in" description="shape or nothing" />
+			<param name="Nothing" type="bool" pass="return" description="whether nothing was passed" />
+		</method>
+		<method name="SameInstance" description="Two class parameters">
+			<param name="First" type="class" class="Shape" pass="in" description="first" />
+			<param name="Second" type="class" class="Shape" pass="in" description="second" />
+			<param name="Same" type="bool" pass="return" description="whether both refer to the same object" />
+		</method>
+	</class>
+
+	<class name="Processor" parent="Base" description="Callbacks">
+		<method name="SetProgressCallback" description="Sets a progress callback (like lib3mf)">
+			<param name="ProgressCallback" type="functiontype" class="ProgressCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+		</method>
+		<method name="Run" description="Reports progress 0, 0.5 and 1 and stops when the callback asks to abort">
+			<param name="Steps" type="uint32" pass="return" description="number of progress reports that were made" />
+		</method>
+		<method name="TransformAll" description="Calls the callback on each value and sums the results">
+			<param name="Callback" type="functiontype" class="TransformCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+			<param name="Values" type="basicarray" class="uint32" pass="in" description="values to transform" />
+			<param name="Sum" type="uint64" pass="return" description="sum of the transformed values" />
+		</method>
+		<method name="AskCallback" description="Calls a callback that has an out parameter and returns what it answered">
+			<param name="Callback" type="functiontype" class="OutParamCallback" pass="in" description="the callback" />
+			<param name="Input" type="single" pass="in" description="value that is passed to the callback" />
+			<param name="Answer" type="bool" pass="return" description="the out parameter set by the callback" />
+		</method>
+	</class>
+
+	<class name="Counter" parent="Base" threadsafetyoption="soft" description="A class with a thread safety option">
+		<method name="Increment" description="Increments the counter">
+			<param name="Value" type="uint32" pass="return" description="new value" />
+		</method>
+	</class>
+
+	<global baseclassname="Base" stringoutclassname="Base" acquiremethod="AcquireInstance"
+		releasemethod="ReleaseInstance" versionmethod="GetVersion" errormethod="GetLastError"
+		prereleasemethod="GetPrereleaseInfo" buildinfomethod="GetBuildInfo"
+		journalmethod="SetJournal" injectionmethod="InjectComponent" symbollookupmethod="GetSymbolLookupMethod"
+		classtypeidmethod="ClassTypeId">
+		<method name="GetVersion" description="retrieves the binary version of this library.">
+			<param name="Major" type="uint32" pass="out" description="major version" />
+			<param name="Minor" type="uint32" pass="out" description="minor version" />
+			<param name="Micro" type="uint32" pass="out" description="micro version" />
+		</method>
+		<method name="GetPrereleaseInfo" description="retrieves prerelease information of this library.">
+			<param name="HasPrereleaseInfo" type="bool" pass="return" description="Does the library provide prerelease version?" />
+			<param name="PreReleaseInfo" type="string" pass="out" description="retrieves prerelease information of this library." />
+		</method>
+		<method name="GetBuildInfo" description="retrieves build information of this library.">
+			<param name="HasBuildInfo" type="bool" pass="return" description="Does the library provide build version?" />
+			<param name="BuildInformation" type="string" pass="out" description="retrieves build information of this library." />
+		</method>
+		<method name="GetLastError" description="Returns the last error recorded on this object">
+			<param name="Instance" type="class" class="Base" pass="in" description="Instance Handle" />
+			<param name="ErrorMessage" type="string" pass="out" description="Message of the last error" />
+			<param name="HasError" type="bool" pass="return" description="Is there a last error to query" />
+		</method>
+		<method name="AcquireInstance" description="Acquire shared ownership of an Instance">
+			<param name="Instance" type="class" class="Base" pass="in" description="Instance Handle" />
+		</method>
+		<method name="ReleaseInstance" description="Releases shared ownership of an Instance">
+			<param name="Instance" type="class" class="Base" pass="in" description="Instance Handle" />
+		</method>
+		<method name="SetJournal" description="Handles library journaling">
+			<param name="FileName" type="string" pass="in" description="Journal file name" />
+		</method>
+		<method name="CreateScalars" description="Creates a Scalars instance">
+			<param name="Instance" type="class" class="Scalars" pass="return" description="new instance" />
+		</method>
+		<method name="CreateEnums" description="Creates an Enums instance">
+			<param name="Instance" type="class" class="Enums" pass="return" description="new instance" />
+		</method>
+		<method name="CreateStructs" description="Creates a Structs instance">
+			<param name="Instance" type="class" class="Structs" pass="return" description="new instance" />
+		</method>
+		<method name="CreateArrays" description="Creates an Arrays instance">
+			<param name="Instance" type="class" class="Arrays" pass="return" description="new instance" />
+		</method>
+		<method name="CreateFactory" description="Creates a Factory instance">
+			<param name="Instance" type="class" class="Factory" pass="return" description="new instance" />
+		</method>
+		<method name="CreateProcessor" description="Creates a Processor instance">
+			<param name="Instance" type="class" class="Processor" pass="return" description="new instance" />
+		</method>
+		<method name="CreateCounter" description="Creates a Counter instance">
+			<param name="Instance" type="class" class="Counter" pass="return" description="new instance" />
+		</method>
+		<method name="GlobalAdd" description="Global method with plain parameters">
+			<param name="A" type="uint32" pass="in" description="first" />
+			<param name="B" type="uint32" pass="in" description="second" />
+			<param name="Sum" type="uint32" pass="return" description="Sum of A and B" />
+		</method>
+		<method name="GlobalScaleVec3" description="Global method with a struct">
+			<param name="Value" type="struct" class="Vec3" pass="in" description="in" />
+			<param name="Result" type="struct" class="Vec3" pass="return" description="doubled" />
+		</method>
+		<method name="GlobalCountUp" description="Global method with a basicarray out parameter">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="basicarray" class="uint32" pass="out" description="Values from 0 to Count-1" />
+		</method>
+		<method name="GlobalMakeVec3Grid" description="Global method with a structarray out parameter">
+			<param name="Count" type="uint32" pass="in" description="number of elements" />
+			<param name="Values" type="structarray" class="Vec3" pass="out" description="element i is (i, 2i, 3i)" />
+		</method>
+		<!-- string out/return parameters are not allowed in global methods -->
+	</global>
+</component>
