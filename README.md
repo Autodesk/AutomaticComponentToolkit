@@ -1,5 +1,6 @@
 # Automatic Component Toolkit
-[![Build Status](https://travis-ci.org/Autodesk/AutomaticComponentToolkit.svg?branch=develop)](https://travis-ci.org/Autodesk/AutomaticComponentToolkit)
+[![Build](https://github.com/Autodesk/AutomaticComponentToolkit/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/Autodesk/AutomaticComponentToolkit/actions/workflows/build.yml?query=branch%3Adevelop)
+[![Build ACT examples](https://github.com/Autodesk/AutomaticComponentToolkit/actions/workflows/build_examples.yml/badge.svg?branch=develop)](https://github.com/Autodesk/AutomaticComponentToolkit/actions/workflows/build_examples.yml?query=branch%3Adevelop)
 
 The Automatic Component Toolkit (ACT) is a code generator that takes an instance of an [Interface Description Language](#interface-description-language-idl) file and generates 
 a [thin C89-API](#thin-c89-api), [implementation stubs](#implementation-stubs) and [language bindings](#language-bindings) of your desired software component.
