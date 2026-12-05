@@ -90,6 +90,7 @@ KitchenSinkResult InitKitchenSinkWrapperTable(sKitchenSinkDynamicWrapperTable * 
 	pWrapperTable->m_Polygon_GetPerimeter = NULL;
 	pWrapperTable->m_Square_GetArea = NULL;
 	pWrapperTable->m_Triangle3_GetHeight = NULL;
+	pWrapperTable->m_Factory_ColorOfShape = NULL;
 	pWrapperTable->m_Factory_CreateSquare = NULL;
 	pWrapperTable->m_Factory_CreateShape = NULL;
 	pWrapperTable->m_Factory_CreateTriangle = NULL;
@@ -105,6 +106,8 @@ KitchenSinkResult InitKitchenSinkWrapperTable(sKitchenSinkDynamicWrapperTable * 
 	pWrapperTable->m_Processor_Query = NULL;
 	pWrapperTable->m_Processor_TwoCallbacks = NULL;
 	pWrapperTable->m_Processor_NotifyObject = NULL;
+	pWrapperTable->m_Processor_AddNamedCallback = NULL;
+	pWrapperTable->m_Processor_CallNamed = NULL;
 	pWrapperTable->m_Processor_LendBuffer = NULL;
 	pWrapperTable->m_Processor_TransformBytes = NULL;
 	pWrapperTable->m_Processor_TransformBytesAnnounced = NULL;
@@ -733,6 +736,15 @@ KitchenSinkResult LoadKitchenSinkWrapperTable(sKitchenSinkDynamicWrapperTable * 
 		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 	
 	#ifdef _WIN32
+	pWrapperTable->m_Factory_ColorOfShape = (PKitchenSinkFactory_ColorOfShapePtr) GetProcAddress(hLibrary, "kitchensink_factory_colorofshape");
+	#else // _WIN32
+	pWrapperTable->m_Factory_ColorOfShape = (PKitchenSinkFactory_ColorOfShapePtr) dlsym(hLibrary, "kitchensink_factory_colorofshape");
+	dlerror();
+	#endif // _WIN32
+	if (pWrapperTable->m_Factory_ColorOfShape == NULL)
+		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+	
+	#ifdef _WIN32
 	pWrapperTable->m_Factory_CreateSquare = (PKitchenSinkFactory_CreateSquarePtr) GetProcAddress(hLibrary, "kitchensink_factory_createsquare");
 	#else // _WIN32
 	pWrapperTable->m_Factory_CreateSquare = (PKitchenSinkFactory_CreateSquarePtr) dlsym(hLibrary, "kitchensink_factory_createsquare");
@@ -865,6 +877,24 @@ KitchenSinkResult LoadKitchenSinkWrapperTable(sKitchenSinkDynamicWrapperTable * 
 	dlerror();
 	#endif // _WIN32
 	if (pWrapperTable->m_Processor_NotifyObject == NULL)
+		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+	
+	#ifdef _WIN32
+	pWrapperTable->m_Processor_AddNamedCallback = (PKitchenSinkProcessor_AddNamedCallbackPtr) GetProcAddress(hLibrary, "kitchensink_processor_addnamedcallback");
+	#else // _WIN32
+	pWrapperTable->m_Processor_AddNamedCallback = (PKitchenSinkProcessor_AddNamedCallbackPtr) dlsym(hLibrary, "kitchensink_processor_addnamedcallback");
+	dlerror();
+	#endif // _WIN32
+	if (pWrapperTable->m_Processor_AddNamedCallback == NULL)
+		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+	
+	#ifdef _WIN32
+	pWrapperTable->m_Processor_CallNamed = (PKitchenSinkProcessor_CallNamedPtr) GetProcAddress(hLibrary, "kitchensink_processor_callnamed");
+	#else // _WIN32
+	pWrapperTable->m_Processor_CallNamed = (PKitchenSinkProcessor_CallNamedPtr) dlsym(hLibrary, "kitchensink_processor_callnamed");
+	dlerror();
+	#endif // _WIN32
+	if (pWrapperTable->m_Processor_CallNamed == NULL)
 		return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 	
 	#ifdef _WIN32

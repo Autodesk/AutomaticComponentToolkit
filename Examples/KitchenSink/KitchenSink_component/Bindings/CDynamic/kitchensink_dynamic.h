@@ -750,6 +750,16 @@ typedef KitchenSinkResult (*PKitchenSinkTriangle3_GetHeightPtr) (KitchenSink_Tri
 **************************************************************************************************************************/
 
 /**
+* enum as return together with a class parameter (needs a wrapper)
+*
+* @param[in] pFactory - Factory instance.
+* @param[in] pShape - a shape
+* @param[out] pColor - Green for a square, otherwise Blue
+* @return error code or 0 (success)
+*/
+typedef KitchenSinkResult (*PKitchenSinkFactory_ColorOfShapePtr) (KitchenSink_Factory pFactory, KitchenSink_Shape pShape, eKitchenSinkColor * pColor);
+
+/**
 * class as return
 *
 * @param[in] pFactory - Factory instance.
@@ -914,6 +924,28 @@ typedef KitchenSinkResult (*PKitchenSinkProcessor_TwoCallbacksPtr) (KitchenSink_
 * @return error code or 0 (success)
 */
 typedef KitchenSinkResult (*PKitchenSinkProcessor_NotifyObjectPtr) (KitchenSink_Processor pProcessor, KitchenSinkObjectCallback pCallback, KitchenSink_pvoid pUserData, KitchenSink_uint32 * pValue);
+
+/**
+* Registers a callback under a name, like lib3mf AddKeyWrappingCallback registers one per consumer. The same name replaces the callback, a null callback removes it
+*
+* @param[in] pProcessor - Processor instance.
+* @param[in] pName - name of the consumer
+* @param[in] pCallback - the callback
+* @param[in] pUserData - opaque user data, passed to the callback
+* @return error code or 0 (success)
+*/
+typedef KitchenSinkResult (*PKitchenSinkProcessor_AddNamedCallbackPtr) (KitchenSink_Processor pProcessor, const char * pName, KitchenSinkTransformCallback pCallback, KitchenSink_pvoid pUserData);
+
+/**
+* Calls the callback that was registered under a name
+*
+* @param[in] pProcessor - Processor instance.
+* @param[in] pName - name of the consumer
+* @param[in] nValue - value passed to the callback
+* @param[out] pResult - result of the callback
+* @return error code or 0 (success)
+*/
+typedef KitchenSinkResult (*PKitchenSinkProcessor_CallNamedPtr) (KitchenSink_Processor pProcessor, const char * pName, KitchenSink_uint32 nValue, KitchenSink_uint32 * pResult);
 
 /**
 * Calls the callback with the address and the size of the four bytes 1 2 3 4, and returns their sum after the callback returned (the callback may change them)
@@ -1229,6 +1261,7 @@ typedef struct {
 	PKitchenSinkPolygon_GetPerimeterPtr m_Polygon_GetPerimeter;
 	PKitchenSinkSquare_GetAreaPtr m_Square_GetArea;
 	PKitchenSinkTriangle3_GetHeightPtr m_Triangle3_GetHeight;
+	PKitchenSinkFactory_ColorOfShapePtr m_Factory_ColorOfShape;
 	PKitchenSinkFactory_CreateSquarePtr m_Factory_CreateSquare;
 	PKitchenSinkFactory_CreateShapePtr m_Factory_CreateShape;
 	PKitchenSinkFactory_CreateTrianglePtr m_Factory_CreateTriangle;
@@ -1244,6 +1277,8 @@ typedef struct {
 	PKitchenSinkProcessor_QueryPtr m_Processor_Query;
 	PKitchenSinkProcessor_TwoCallbacksPtr m_Processor_TwoCallbacks;
 	PKitchenSinkProcessor_NotifyObjectPtr m_Processor_NotifyObject;
+	PKitchenSinkProcessor_AddNamedCallbackPtr m_Processor_AddNamedCallback;
+	PKitchenSinkProcessor_CallNamedPtr m_Processor_CallNamed;
 	PKitchenSinkProcessor_LendBufferPtr m_Processor_LendBuffer;
 	PKitchenSinkProcessor_TransformBytesPtr m_Processor_TransformBytes;
 	PKitchenSinkProcessor_TransformBytesAnnouncedPtr m_Processor_TransformBytesAnnounced;

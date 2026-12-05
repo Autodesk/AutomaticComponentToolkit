@@ -124,6 +124,26 @@ KitchenSink_uint32 CProcessor::NotifyObject(const KitchenSink::ObjectCallback pC
 	return nNext;
 }
 
+void CProcessor::AddNamedCallback(const std::string & sName, const KitchenSink::TransformCallback pCallback, const KitchenSink_pvoid pUserData)
+{
+	if (sName.empty())
+		throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDPARAM);
+	if (pCallback == nullptr)
+		m_NamedCallbacks.erase(sName);
+	else
+		m_NamedCallbacks[sName] = std::make_pair(pCallback, pUserData);
+}
+
+KitchenSink_uint32 CProcessor::CallNamed(const std::string & sName, const KitchenSink_uint32 nValue)
+{
+	auto iEntry = m_NamedCallbacks.find(sName);
+	if (iEntry == m_NamedCallbacks.end())
+		throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDPARAM);
+	KitchenSink_uint32 nResult = 0;
+	iEntry->second.first(nValue, iEntry->second.second, &nResult);
+	return nResult;
+}
+
 KitchenSink_uint32 CProcessor::LendBuffer(const KitchenSink::MemoryCallback pCallback, const KitchenSink_pvoid pUserData)
 {
 	if (pCallback == nullptr)

@@ -49,7 +49,7 @@ wrapper.delete();
 * C++ exceptions surface as JavaScript errors. The error message of the library is in `e.message`.
 * 64 bit integers and `pointer` values are `BigInt`.
 * Enums are exposed as embind enums, structs as classes with `get_<member>` and `set_<member>` functions.
-* Classes of imported components can be passed as parameters and returned.
+* Classes of imported components compile, but they are not bound at runtime: two bindings in one module collide on the base class and the wrapper. Methods that take or return such a class are skipped (see Not supported).
 
 ## Arrays
 
@@ -73,20 +73,23 @@ const sum = processor.TransformAll((value) => value * 10, Uint32Array.from([1, 2
 * An array `out` parameter is returned as a typed array or a plain array. The library may call the function once to ask for the size and a second time to fetch the data, as it does with a C callback, so a function can run more than once per operation.
 * An exception thrown by the function reaches the caller of the method that triggered the callback.
 * Callbacks are synchronous.
-* A callback that is stored by the library (for example a progress callback) stays valid until the same method is called again on the same object, or until the module ends.
+* A callback that is stored by the library (for example a progress callback) stays valid until the same method is called again on the same library object with the same string arguments (for example the same name), or until the module ends. Two consumers that register under different names or on different objects do not replace each other. A registration that the library rejects keeps the previous callback.
+* An object that is handed to a callback holds its own reference. If the library owns the object through its own shared pointer, the JavaScript object may not outlive the callback, so use it inside the callback.
+* Every class that has a method with callbacks also has `ClearCallbacks()`. It releases the JavaScript functions that were registered through that object, so their closures can be garbage collected. Call it when you are done with the object, before you call `.delete()` on it. The module does not purge them by itself, because it cannot tell when the library destroys the object. If the library still holds the callback and calls it afterwards, nothing runs and the call returns quietly with default results. Registering again after `ClearCallbacks()` works.
 * Callback types without a user data parameter share one function per callback type, the last function that was set wins.
 
 Some libraries pass the address of a buffer to a callback as an integer, for example a write callback that gets an address and a size. The module has two functions for this, they are only generated for components that have callbacks:
 
 ```js
-module.ReadMemory(address, length);   // returns a Uint8Array copy of the bytes
+module.ReadMemory(address, length);   // returns a Uint8Array copy of the bytes; address and length are a Number or a BigInt
 module.WriteMemory(address, bytes);   // copies the bytes to the address
 ```
 
 ## Not supported
 
 * Methods and callback types that use an enum or a struct of an imported component. The generated file lists them as skipped, for example `// .function("Describe", ...) // Skipped: enum or struct parameter of an imported component`.
-* Callback types with a class parameter of an imported component.
+* Methods with a class parameter of an imported component, and callback types with such a parameter.
+* Methods with an array of `bool`, `pointer` or `enum` (`enumarray`), and methods that return an array (`returnType` array). The generated file lists them as skipped.
 * Methods that need a symbol lookup method (`SymbolLookupMethod`, `SymbolAddressMethod`).
 
 ## Testing

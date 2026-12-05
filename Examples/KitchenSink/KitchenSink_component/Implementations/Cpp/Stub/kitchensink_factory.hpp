@@ -71,6 +71,8 @@ public:
 
 	bool IsNothing(IShape* pInstance) override;
 
+	KitchenSink::eColor ColorOfShape(IShape* pShape) override;
+
 	bool SameInstance(IShape* pFirst, IShape* pSecond) override;
 
 };

@@ -17,6 +17,9 @@ Abstract: This is the class declaration of CProcessor
 
 // Parent classes
 #include "kitchensink_base.hpp"
+#include <map>
+#include <string>
+#include <utility>
 #ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4250)
@@ -42,6 +45,7 @@ private:
 
 	KitchenSink::ProgressCallback m_pProgressCallback = nullptr;
 	KitchenSink_pvoid m_pProgressUserData = nullptr;
+	std::map<std::string, std::pair<KitchenSink::TransformCallback, KitchenSink_pvoid>> m_NamedCallbacks;
 
 protected:
 
@@ -75,6 +79,10 @@ public:
 	KitchenSink_uint64 TwoCallbacks(const KitchenSink::TransformCallback pFirst, const KitchenSink::CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue) override;
 
 	KitchenSink_uint32 NotifyObject(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData) override;
+
+	void AddNamedCallback(const std::string & sName, const KitchenSink::TransformCallback pCallback, const KitchenSink_pvoid pUserData) override;
+
+	KitchenSink_uint32 CallNamed(const std::string & sName, const KitchenSink_uint32 nValue) override;
 
 	KitchenSink_uint32 LendBuffer(const KitchenSink::MemoryCallback pCallback, const KitchenSink_pvoid pUserData) override;
 

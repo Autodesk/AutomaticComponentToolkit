@@ -382,6 +382,10 @@
 	</class>
 
 	<class name="Factory" parent="Base" description="Class parameters in every direction">
+		<method name="ColorOfShape" description="enum as return together with a class parameter (needs a wrapper)">
+			<param name="Shape" type="class" class="Shape" pass="in" description="a shape" />
+			<param name="Color" type="enum" class="Color" pass="return" description="Green for a square, otherwise Blue" />
+		</method>
 		<method name="CreateSquare" description="class as return">
 			<param name="SideLength" type="double" pass="in" description="side length" />
 			<param name="Instance" type="class" class="Square" pass="return" description="new square" />
@@ -453,6 +457,16 @@
 			<param name="Callback" type="functiontype" class="ObjectCallback" pass="in" description="the callback" />
 			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
 			<param name="Value" type="uint32" pass="return" description="next value of the counter after the callback returned" />
+		</method>
+		<method name="AddNamedCallback" description="Registers a callback under a name, like lib3mf AddKeyWrappingCallback registers one per consumer. The same name replaces the callback, a null callback removes it">
+			<param name="Name" type="string" pass="in" description="name of the consumer" />
+			<param name="Callback" type="functiontype" class="TransformCallback" pass="in" description="the callback" />
+			<param name="UserData" type="pointer" pass="in" description="opaque user data, passed to the callback" />
+		</method>
+		<method name="CallNamed" description="Calls the callback that was registered under a name">
+			<param name="Name" type="string" pass="in" description="name of the consumer" />
+			<param name="Value" type="uint32" pass="in" description="value passed to the callback" />
+			<param name="Result" type="uint32" pass="return" description="result of the callback" />
 		</method>
 		<method name="LendBuffer" description="Calls the callback with the address and the size of the four bytes 1 2 3 4, and returns their sum after the callback returned (the callback may change them)">
 			<param name="Callback" type="functiontype" class="MemoryCallback" pass="in" description="the callback" />

@@ -763,6 +763,16 @@ KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_triangle3_getheight(KitchenSi
 **************************************************************************************************************************/
 
 /**
+* enum as return together with a class parameter (needs a wrapper)
+*
+* @param[in] pFactory - Factory instance.
+* @param[in] pShape - a shape
+* @param[out] pColor - Green for a square, otherwise Blue
+* @return error code or 0 (success)
+*/
+KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_factory_colorofshape(KitchenSink_Factory pFactory, KitchenSink_Shape pShape, KitchenSink::eColor * pColor);
+
+/**
 * class as return
 *
 * @param[in] pFactory - Factory instance.
@@ -927,6 +937,28 @@ KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_twocallbacks(Kitche
 * @return error code or 0 (success)
 */
 KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_notifyobject(KitchenSink_Processor pProcessor, KitchenSink::ObjectCallback pCallback, KitchenSink_pvoid pUserData, KitchenSink_uint32 * pValue);
+
+/**
+* Registers a callback under a name, like lib3mf AddKeyWrappingCallback registers one per consumer. The same name replaces the callback, a null callback removes it
+*
+* @param[in] pProcessor - Processor instance.
+* @param[in] pName - name of the consumer
+* @param[in] pCallback - the callback
+* @param[in] pUserData - opaque user data, passed to the callback
+* @return error code or 0 (success)
+*/
+KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_addnamedcallback(KitchenSink_Processor pProcessor, const char * pName, KitchenSink::TransformCallback pCallback, KitchenSink_pvoid pUserData);
+
+/**
+* Calls the callback that was registered under a name
+*
+* @param[in] pProcessor - Processor instance.
+* @param[in] pName - name of the consumer
+* @param[in] nValue - value passed to the callback
+* @param[out] pResult - result of the callback
+* @return error code or 0 (success)
+*/
+KITCHENSINK_DECLSPEC KitchenSinkResult kitchensink_processor_callnamed(KitchenSink_Processor pProcessor, const char * pName, KitchenSink_uint32 nValue, KitchenSink_uint32 * pResult);
 
 /**
 * Calls the callback with the address and the size of the four bytes 1 2 3 4, and returns their sum after the callback returned (the callback may change them)

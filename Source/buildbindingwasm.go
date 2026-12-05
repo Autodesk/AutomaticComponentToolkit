@@ -113,7 +113,7 @@ func GenerateArrayHelpers() string {
 template <typename T>
 static emscripten::val wasmTypedArrayFromPointer(const char* typedArrayName, const T* values, size_t count) {
     emscripten::val ctor = emscripten::val::global(typedArrayName);
-    if (count == 0) {
+    if (count == 0 || values == nullptr) {
         return ctor.new_(0);
     }
     return ctor.new_(emscripten::val(emscripten::typed_memory_view(count, values)));
@@ -255,7 +255,7 @@ func GenerateStructArrayHelpers(component ComponentDefinition) string {
 			b.WriteString(fmt.Sprintf("    static_assert(sizeof(%s) == %d * sizeof(%s), \"struct must be tightly packed\");\n", structType, stride, flat.CType))
 			b.WriteString(fmt.Sprintf("    return wasmTypedArrayFromPointer(\"%s\", reinterpret_cast<const %s*>(values.data()), values.size() * %d);\n", flat.TypedArray, flat.CType, stride))
 			b.WriteString("}\n\n")
-			b.WriteString(fmt.Sprintf("static std::vector<%s> wasmStructsFromJS_%s(const emscripten::val& js) {\n", structType, s.Name))
+			b.WriteString(fmt.Sprintf("[[maybe_unused]] static std::vector<%s> wasmStructsFromJS_%s(const emscripten::val& js) {\n", structType, s.Name))
 			b.WriteString(fmt.Sprintf("    std::vector<%s> flat = emscripten::convertJSArrayToNumberVector<%s>(js);\n", flat.CType, flat.CType))
 			b.WriteString(fmt.Sprintf("    if (flat.size() %% %d != 0) {\n", stride))
 			b.WriteString(fmt.Sprintf("        throw std::invalid_argument(\"%s array length must be a multiple of %d\");\n", s.Name, stride))
@@ -288,7 +288,7 @@ func GenerateStructArrayHelpers(component ComponentDefinition) string {
 		b.WriteString("    return result;\n")
 		b.WriteString("}\n\n")
 
-		b.WriteString(fmt.Sprintf("static std::vector<%s> wasmStructsFromJS_%s(const emscripten::val& js) {\n", structType, s.Name))
+		b.WriteString(fmt.Sprintf("[[maybe_unused]] static std::vector<%s> wasmStructsFromJS_%s(const emscripten::val& js) {\n", structType, s.Name))
 		b.WriteString(fmt.Sprintf("    std::vector<%s> values;\n", structType))
 		b.WriteString("    bool sized = false;\n")
 		for _, m := range s.Members {
@@ -406,11 +406,17 @@ func wasmFindFunctionType(component ComponentDefinition, name string) (Component
 func wasmCallbackSupported(m ComponentDefinitionMethod, component ComponentDefinition) bool {
 	hasUserData := false
 	needsUserData := false
+	seenTypes := map[string]bool{}
 	for _, p := range m.Params {
 		if wasmIsUserDataParam(p) {
 			hasUserData = true
 		}
 		if p.ParamType == "functiontype" {
+			// the JS function of a callback type is looked up by the type name, so two parameters of one type would share a function
+			if seenTypes[p.ParamClass] {
+				return false
+			}
+			seenTypes[p.ParamClass] = true
 			f, found := wasmFindFunctionType(component, p.ParamClass)
 			if !found || !wasmFunctionTypeSupported(f) {
 				return false
@@ -433,6 +439,21 @@ func wasmMethodUsesCallbackContext(m ComponentDefinitionMethod, component Compon
 		}
 	}
 	return false
+}
+
+// wasmClassHasCallbackOwner tells whether a class (or the global wrapper) gets a ClearCallbacks function: it has a bound
+// method that registers callbacks with a user data context, and no method of that name of its own
+func wasmClassHasCallbackOwner(methods []ComponentDefinitionMethod, component ComponentDefinition) bool {
+	uses := false
+	for _, m := range methods {
+		if m.MethodName == "ClearCallbacks" {
+			return false
+		}
+		if !m.isExtraBaseClassmethod() && wasmMethodSupported(m, component) && wasmMethodUsesCallbackContext(m, component) {
+			uses = true
+		}
+	}
+	return uses
 }
 
 // GenerateCallbackHelpers emits the context that holds JS functions, and one static trampoline per supported callback type.
@@ -461,18 +482,31 @@ static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbac
     return registry;
 }
 
-// Callback types without user data cannot carry a context, there is one JS function per callback type
-static std::map<std::string, emscripten::val>& wasmGlobalCallbacks() {
-    static std::map<std::string, emscripten::val> callbacks;
-    return callbacks;
-}
-
 static void wasmStoreCallbacks(const void* owner, const std::string& method, std::unique_ptr<WasmCallbackContext> context) {
     wasmCallbackRegistry()[std::make_pair(owner, method)] = std::move(context);
 }
 
 static void wasmClearCallbacks(const void* owner, const std::string& method) {
     wasmCallbackRegistry().erase(std::make_pair(owner, method));
+}
+
+// ClearCallbacks() of a JS object: releases the JS functions that were registered through that object. The (small) context
+// itself stays alive, because the library may still hold its address: a late call from the library finds no function and
+// returns quietly, see the trampolines.
+static void wasmReleaseOwnerFunctions(const void* owner) {
+    for (auto& entry : wasmCallbackRegistry()) {
+        if (entry.first.first == owner && entry.second) {
+            entry.second->functions.clear();
+        }
+    }
+}
+
+template <class T> static void wasmClearCallbacksOf(const T& self) {
+    wasmReleaseOwnerFunctions(static_cast<const void*>(self.handle()));
+}
+
+template <class T> static void wasmClearCallbacksOfGlobal(const T& self) {
+    wasmReleaseOwnerFunctions(&self);
 }
 
 // Replaces (or removes) the callbacks of a method after the library call returned. If the call threw, the library keeps
@@ -497,15 +531,61 @@ struct WasmCallbackCommit {
 };
 
 `)
+	needsGlobal := false
+	for _, f := range supported {
+		if !wasmFunctionTypeHasUserData(f) {
+			needsGlobal = true
+		}
+	}
+	if needsGlobal {
+		b.WriteString(`// Callback types without user data cannot carry a context, there is one JS function per callback type
+static std::map<std::string, emscripten::val>& wasmGlobalCallbacks() {
+    static std::map<std::string, emscripten::val> callbacks;
+    return callbacks;
+}
+
+// Sets (or removes) the function of such a callback type for the duration of a library call. If the call threw, the
+// library keeps its previous callback, so the previous function is restored.
+struct WasmGlobalCallbackGuard {
+    std::string name;
+    bool hadPrevious;
+    emscripten::val previous;
+    int exceptionsAtStart;
+    WasmGlobalCallbackGuard(const std::string& n, const emscripten::val& function)
+        : name(n), hadPrevious(false), previous(emscripten::val::undefined()), exceptionsAtStart(std::uncaught_exceptions()) {
+        auto found = wasmGlobalCallbacks().find(name);
+        if (found != wasmGlobalCallbacks().end()) {
+            hadPrevious = true;
+            previous = found->second;
+        }
+        if (function.isNull() || function.isUndefined()) {
+            wasmGlobalCallbacks().erase(name);
+        } else {
+            wasmGlobalCallbacks()[name] = function;
+        }
+    }
+    ~WasmGlobalCallbackGuard() {
+        if (std::uncaught_exceptions() > exceptionsAtStart) {
+            if (hadPrevious) {
+                wasmGlobalCallbacks()[name] = previous;
+            } else {
+                wasmGlobalCallbacks().erase(name);
+            }
+        }
+    }
+};
+
+`)
+	}
 	b.WriteString(fmt.Sprintf(`// A library hands a class instance to a callback as a handle that it keeps ownership of. Wrap it into an object of
 // its dynamic type and take a reference, so that the JS object owns one reference and releases it with delete().
-static CWrapper& wasmCallbackWrapper() {
+[[maybe_unused]] static CWrapper& wasmCallbackWrapper() {
     static CWrapper wrapper;
     return wrapper;
 }
 
 template <typename T, typename H>
-static std::shared_ptr<T> wasmClassFromHandle(H handle) {
+[[maybe_unused]] static std::shared_ptr<T> wasmClassFromHandle(H handle) {
     if (handle == nullptr) {
         return std::shared_ptr<T>();
     }
@@ -522,14 +602,19 @@ static std::shared_ptr<T> wasmClassFromHandle(H handle) {
 `, component.Global.BaseClassName, component.Global.AcquireMethod, component.Global.BaseClassName))
 	b.WriteString(`// Some callbacks receive the address of a buffer as an integer (for example a write callback that gets the address and
 // the size of the bytes to write). These helpers let JS copy bytes from and to such an address, without having to export HEAPU8.
-static emscripten::val wasmReadMemory(uint64_t address, uint32_t length) {
-    return wasmTypedArrayFromPointer("Uint8Array", reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(address)), static_cast<size_t>(length));
+// Addresses and lengths may be a Number or a BigInt (the callbacks of the library receive 64 bit integers as BigInt)
+static double wasmNumberFromJS(const emscripten::val& value) {
+    return emscripten::val::global("Number")(value).as<double>();
 }
 
-static void wasmWriteMemory(uint64_t address, const emscripten::val& bytes) {
+static emscripten::val wasmReadMemory(const emscripten::val& address, const emscripten::val& length) {
+    return wasmTypedArrayFromPointer("Uint8Array", reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(wasmNumberFromJS(address))), static_cast<size_t>(wasmNumberFromJS(length)));
+}
+
+static void wasmWriteMemory(const emscripten::val& address, const emscripten::val& bytes) {
     std::vector<uint8_t> values = emscripten::convertJSArrayToNumberVector<uint8_t>(bytes);
     if (!values.empty()) {
-        std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(address)), values.data(), values.size());
+        std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(wasmNumberFromJS(address))), values.data(), values.size());
     }
 }
 
@@ -590,7 +675,7 @@ static void wasmWriteMemory(uint64_t address, const emscripten::val& bytes) {
 		b.WriteString(fmt.Sprintf("// Calls the JS function given for %s\n", f.FunctionName))
 		b.WriteString(fmt.Sprintf("static void wasmCallback_%s(%s) {\n", f.FunctionName, strings.Join(cParams, ", ")))
 		if userDataArg != "" {
-			b.WriteString(fmt.Sprintf("    WasmCallbackContext* context = reinterpret_cast<WasmCallbackContext*>(%s);\n", userDataArg))
+			b.WriteString(fmt.Sprintf("    WasmCallbackContext* context = reinterpret_cast<WasmCallbackContext*>(%s);\n    if (context == nullptr) return;\n", userDataArg))
 			b.WriteString(fmt.Sprintf("    auto found = context->functions.find(\"%s\");\n    if (found == context->functions.end()) return; // no function registered any more, nothing can be reported through C\n    emscripten::val callback = found->second;\n", f.FunctionName))
 		} else {
 			b.WriteString(fmt.Sprintf("    auto found = wasmGlobalCallbacks().find(\"%s\");\n    if (found == wasmGlobalCallbacks().end()) return; // the function was removed\n    emscripten::val callback = found->second;\n", f.FunctionName))
@@ -607,7 +692,7 @@ static void wasmWriteMemory(uint64_t address, const emscripten::val& bytes) {
 			}
 			switch r.Param.ParamType {
 			case "pointer":
-				b.WriteString(fmt.Sprintf("    *%s = reinterpret_cast<void*>(static_cast<uintptr_t>(%s.as<uint64_t>()));\n", r.Names[0], value))
+				b.WriteString(fmt.Sprintf("    if (%s) *%s = reinterpret_cast<void*>(static_cast<uintptr_t>(%s.as<uint64_t>()));\n", r.Names[0], r.Names[0], value))
 			case "basicarray":
 				// Same protocol as the C library: the needed count is always reported, data is only copied if the buffer is large enough.
 				// A library may pass a capacity that is smaller than the size it announced in the preceding size query for the same
@@ -618,19 +703,21 @@ static void wasmWriteMemory(uint64_t address, const emscripten::val& bytes) {
 				if keyPtr != "" {
 					b.WriteString("        static std::pair<const void*, uint64_t> announcedFor(nullptr, 0);\n        static uint64_t announced = 0;\n")
 				}
-				b.WriteString(fmt.Sprintf("        std::vector<%s> values = emscripten::convertJSArrayToNumberVector<%s>(%s);\n", elementType, elementType, value))
+				// a function that reports an error may return no array at all: that is an empty array, not a TypeError
+				b.WriteString(fmt.Sprintf("        emscripten::val outValue = %s;\n", value))
+				b.WriteString(fmt.Sprintf("        std::vector<%s> values;\n        if (!outValue.isUndefined() && !outValue.isNull()) values = emscripten::convertJSArrayToNumberVector<%s>(outValue);\n", elementType, elementType))
 				b.WriteString(fmt.Sprintf("        if (%s) *%s = static_cast<uint64_t>(values.size());\n", r.Names[1], r.Names[1]))
 				b.WriteString(fmt.Sprintf("        if (%s) {\n            uint64_t capacity = %s;\n", r.Names[2], r.Names[0]))
 				if keyPtr != "" {
 					b.WriteString(fmt.Sprintf("            if (announced != 0 && announcedFor == std::make_pair(static_cast<const void*>(%s), static_cast<uint64_t>(%s))) capacity = std::max<uint64_t>(capacity, announced);\n            announced = 0;\n", keyPtr, keySize))
 				}
-				b.WriteString(fmt.Sprintf("            if (!values.empty() && values.size() <= capacity) std::memcpy(%s, values.data(), values.size() * sizeof(%s));\n        }", r.Names[2], elementType))
+				b.WriteString(fmt.Sprintf("            if (values.size() > capacity) throw std::length_error(\"the function returned more elements than the buffer of the library can hold\");\n            if (!values.empty()) std::memcpy(%s, values.data(), values.size() * sizeof(%s));\n        }", r.Names[2], elementType))
 				if keyPtr != "" {
 					b.WriteString(fmt.Sprintf(" else if (%s) {\n            announced = static_cast<uint64_t>(values.size());\n            announcedFor = std::make_pair(static_cast<const void*>(%s), static_cast<uint64_t>(%s));\n        }", r.Names[1], keyPtr, keySize))
 				}
 				b.WriteString("\n    }\n")
 			default:
-				b.WriteString(fmt.Sprintf("    *%s = %s.as<std::remove_pointer<decltype(%s)>::type>();\n", r.Names[0], value, r.Names[0]))
+				b.WriteString(fmt.Sprintf("    if (%s) *%s = %s.as<std::remove_pointer<decltype(%s)>::type>();\n", r.Names[0], r.Names[0], value, r.Names[0]))
 			}
 		}
 		b.WriteString("}\n\n")
@@ -671,15 +758,56 @@ func wasmUsesImportedValueType(m ComponentDefinitionMethod) bool {
 
 // wasmMethodSupported tells whether a method is exposed to JS at all
 func wasmMethodSupported(m ComponentDefinitionMethod, component ComponentDefinition) bool {
-	if wasmUsesImportedValueType(m) {
+	if shouldSkipMethod(m) || wasmUsesImportedValueType(m) || wasmUsesImportedClass(m) || wasmUsesUnsupportedArray(m) {
 		return false
 	}
 	return !wasmMethodHasCallback(m) || wasmCallbackSupported(m, component)
 }
 
+// wasmUsesImportedClass tells whether a method has a class parameter that belongs to an imported component. The classes of
+// an imported component are bound by the binding of that component, and two bindings cannot be linked into one module
+// (both register CBase and CWrapper), so such a method cannot be called from JS.
+func wasmUsesImportedClass(m ComponentDefinitionMethod) bool {
+	for _, p := range m.Params {
+		if (p.ParamType == "class" || p.ParamType == "optionalclass") && strings.Contains(p.ParamClass, ":") {
+			return true
+		}
+	}
+	return false
+}
+
+// wasmUsesUnsupportedArray tells whether a method has an array that cannot be exchanged with JS: arrays of bool, pointer,
+// or enum (no typed array, and the C++ binding cannot pass a std::vector<bool>), and arrays that are returned
+func wasmUsesUnsupportedArray(m ComponentDefinitionMethod) bool {
+	for _, p := range m.Params {
+		switch p.ParamType {
+		case "basicarray":
+			if wasmTypedArrayName(p.ParamClass) == "" || p.ParamPass == "return" {
+				return true
+			}
+		case "enumarray":
+			return true
+		case "structarray":
+			if p.ParamPass == "return" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func wasmSkipReason(m ComponentDefinitionMethod) string {
+	if shouldSkipMethod(m) {
+		return "symbol lookup method"
+	}
 	if wasmUsesImportedValueType(m) {
 		return "enum or struct parameter of an imported component"
+	}
+	if wasmUsesImportedClass(m) {
+		return "class parameter of an imported component (not bound in this module)"
+	}
+	if wasmUsesUnsupportedArray(m) {
+		return "array of bool, pointer or enum, or an array that is returned"
 	}
 	return "callback with unsupported parameter types"
 }
@@ -773,7 +901,7 @@ func GenerateStructWrappers(componentdefinition ComponentDefinition) string {
 
 	for _, s := range componentdefinition.Structs {
 		builder.WriteString(fmt.Sprintf("struct s%sWrapper {\n", s.Name))
-		builder.WriteString(fmt.Sprintf("    s%s value;\n", s.Name))
+		builder.WriteString(fmt.Sprintf("    s%s value{};\n", s.Name))
 
 		for _, m := range s.Members {
 			typeString := ""
@@ -883,7 +1011,9 @@ func GenerateStructWrappers(componentdefinition ComponentDefinition) string {
 func GenerateCppHeader(componentdefinition ComponentDefinition) string {
 	var builder strings.Builder
 
-	builder.WriteString("#include <iostream>\n")
+	builder.WriteString("#include <cstdint>\n")
+	builder.WriteString("#include <type_traits>\n")
+	builder.WriteString("#include <utility>\n")
 	builder.WriteString("#include <vector>\n")
 	builder.WriteString("#include <string>\n")
 	builder.WriteString("#include <cstring>\n")
@@ -933,6 +1063,8 @@ func generateMethodWrappers(
 						returnType = fmt.Sprintf("s%sWrapper", p.ParamClass)
 					} else if p.ParamType == "class" || p.ParamType == "optionalclass" {
 						returnType = wasmSharedPtrType(p.ParamClass)
+					} else if p.ParamType == "enum" {
+						returnType = fmt.Sprintf("e%s", p.ParamClass)
 					} else if p.ParamType == "basicarray" {
 						returnType = fmt.Sprintf("std::vector<%s_%s>", component.NameSpace, p.ParamClass)
 					} else {
@@ -1012,25 +1144,35 @@ func generateMethodWrappers(
 				}
 				f, _ := wasmFindFunctionType(component, p.ParamClass)
 				result.WriteString(fmt.Sprintf("    %s::%s callback_%s = nullptr;\n", component.NameSpace, p.ParamClass, p.ParamName))
+				if !wasmFunctionTypeHasUserData(f) {
+					// one function per callback type: set it for this call, and restore the previous one if the call throws
+					result.WriteString(fmt.Sprintf("    WasmGlobalCallbackGuard guard_%s(\"%s\", %s);\n", p.ParamName, p.ParamClass, p.ParamName))
+				}
 				result.WriteString(fmt.Sprintf("    if (!%s.isNull() && !%s.isUndefined()) {\n", p.ParamName, p.ParamName))
 				if wasmFunctionTypeHasUserData(f) {
 					result.WriteString(fmt.Sprintf("        callbackContext->functions[\"%s\"] = %s;\n", p.ParamClass, p.ParamName))
-				} else {
-					result.WriteString(fmt.Sprintf("        wasmGlobalCallbacks()[\"%s\"] = %s;\n", p.ParamClass, p.ParamName))
 				}
 				result.WriteString(fmt.Sprintf("        callback_%s = &wasmCallback_%s;\n", p.ParamName, p.ParamClass))
-				if !wasmFunctionTypeHasUserData(f) {
-					result.WriteString("    } else {\n")
-					result.WriteString(fmt.Sprintf("        wasmGlobalCallbacks().erase(\"%s\");\n", p.ParamClass))
-				}
 				result.WriteString("    }\n")
 			}
 			if usesContext {
 				// The context is handed to the registry when the method returns, but only if the library call succeeded
-				result.WriteString("    void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();\n")
-				result.WriteString(fmt.Sprintf("    WasmCallbackCommit callbackCommit(&self, \"%s\", std::move(callbackContext));\n", method.MethodName))
+				result.WriteString("    [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();\n")
+				// The registry slot is the library object, the method and the string arguments: a method like AddKeyWrappingCallback(ConsumerID, ...)
+				// keeps one callback per consumer in the library, so every consumer needs its own context
+				result.WriteString(fmt.Sprintf("    std::string callbackKey = \"%s\";\n", method.MethodName))
+				for _, p := range method.Params {
+					if p.ParamType == "string" && (p.ParamPass == "in" || p.ParamPass == "") {
+						result.WriteString(fmt.Sprintf("    callbackKey += '\\x1f';\n    callbackKey += %s;\n", p.ParamName))
+					}
+				}
+				owner := "static_cast<const void*>(self.handle())"
+				if isGlobal {
+					owner = "&self"
+				}
+				result.WriteString(fmt.Sprintf("    WasmCallbackCommit callbackCommit(%s, callbackKey, std::move(callbackContext));\n", owner))
 			} else {
-				result.WriteString("    void* callbackUserData = nullptr;\n")
+				result.WriteString("    [[maybe_unused]] void* callbackUserData = nullptr;\n")
 			}
 		}
 
@@ -1308,6 +1450,9 @@ func GenerateEmscriptenBindings(component ComponentDefinition) string {
 				result.WriteString(fmt.Sprintf("        .function(\"%s\", &C%s::%s)\n", method.MethodName, cls.ClassName, method.MethodName))
 			}
 		}
+		if wasmClassHasCallbackOwner(cls.Methods, component) {
+			result.WriteString(fmt.Sprintf("        .function(\"ClearCallbacks\", &wasmClearCallbacksOf<%s>)\n", base))
+		}
 		result.WriteString("    ;\n")
 	}
 
@@ -1331,6 +1476,9 @@ func GenerateEmscriptenBindings(component ComponentDefinition) string {
 		} else {
 			result.WriteString(fmt.Sprintf("        .function(\"%s\", &CWrapper::%s)\n", method.MethodName, method.MethodName))
 		}
+	}
+	if wasmClassHasCallbackOwner(component.Global.Methods, component) {
+		result.WriteString("        .function(\"ClearCallbacks\", &wasmClearCallbacksOfGlobal<CWrapper>)\n")
 	}
 	result.WriteString("    ;\n")
 
@@ -1361,8 +1509,23 @@ func BuildWASMExampleMJS(componentdefinition ComponentDefinition, w LanguageWrit
 	w.Writeln("console.log('✅ %s WASM module initialized');", NameSpace)
 	w.Writeln("")
 	w.Writeln("const wrapper = new mod.CWrapper();")
-	w.Writeln("const { Major, Minor, Micro } = wrapper.%s();", versionFunc)
-	w.Writeln("console.log('%s version: ' + Major + '.' + Minor + '.' + Micro);", NameSpace)
+	// the version method returns its out parameters as an object keyed by their names, which the IDL does not fix
+	versionNames := []string{"Major", "Minor", "Micro"}
+	for _, method := range componentdefinition.Global.Methods {
+		if method.MethodName == versionFunc {
+			names := []string{}
+			for _, param := range method.Params {
+				if param.ParamPass == "out" {
+					names = append(names, param.ParamName)
+				}
+			}
+			if len(names) == 3 {
+				versionNames = names
+			}
+		}
+	}
+	w.Writeln("const { %s, %s, %s } = wrapper.%s();", versionNames[0], versionNames[1], versionNames[2], versionFunc)
+	w.Writeln("console.log('%s version: ' + %s + '.' + %s + '.' + %s);", NameSpace, versionNames[0], versionNames[1], versionNames[2])
 	w.Writeln("")
 	w.Writeln("")
 	w.Writeln("// 64 bit integers and pointers are exchanged as BigInt (for example 42n).")
@@ -1386,6 +1549,8 @@ func BuildWASMExampleMJS(componentdefinition ComponentDefinition, w LanguageWrit
 			break
 		}
 	}
+	w.Writeln("")
+	w.Writeln("wrapper.delete();")
 	return nil
 }
 

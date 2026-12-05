@@ -618,6 +618,7 @@ public:
 	{
 	}
 	
+	inline eColor ColorOfShape(classParam<CShape> pShape);
 	inline PSquare CreateSquare(const KitchenSink_double dSideLength);
 	inline PShape CreateShape(const KitchenSink_uint32 nCorners);
 	inline void CreateTriangle(const KitchenSink_double dSideLength, PTriangle3 & pInstance);
@@ -649,6 +650,8 @@ public:
 	inline KitchenSink_uint32 Query(const QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
 	inline KitchenSink_uint64 TwoCallbacks(const TransformCallback pFirst, const CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
 	inline KitchenSink_uint32 NotifyObject(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline void AddNamedCallback(const std::string & sName, const TransformCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline KitchenSink_uint32 CallNamed(const std::string & sName, const KitchenSink_uint32 nValue);
 	inline KitchenSink_uint32 LendBuffer(const MemoryCallback pCallback, const KitchenSink_pvoid pUserData);
 	inline void TransformBytes(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer);
 	inline void TransformBytesAnnounced(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer);
@@ -1043,6 +1046,7 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		pWrapperTable->m_Polygon_GetPerimeter = nullptr;
 		pWrapperTable->m_Square_GetArea = nullptr;
 		pWrapperTable->m_Triangle3_GetHeight = nullptr;
+		pWrapperTable->m_Factory_ColorOfShape = nullptr;
 		pWrapperTable->m_Factory_CreateSquare = nullptr;
 		pWrapperTable->m_Factory_CreateShape = nullptr;
 		pWrapperTable->m_Factory_CreateTriangle = nullptr;
@@ -1058,6 +1062,8 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		pWrapperTable->m_Processor_Query = nullptr;
 		pWrapperTable->m_Processor_TwoCallbacks = nullptr;
 		pWrapperTable->m_Processor_NotifyObject = nullptr;
+		pWrapperTable->m_Processor_AddNamedCallback = nullptr;
+		pWrapperTable->m_Processor_CallNamed = nullptr;
 		pWrapperTable->m_Processor_LendBuffer = nullptr;
 		pWrapperTable->m_Processor_TransformBytes = nullptr;
 		pWrapperTable->m_Processor_TransformBytesAnnounced = nullptr;
@@ -1682,6 +1688,15 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
 		#ifdef _WIN32
+		pWrapperTable->m_Factory_ColorOfShape = (PKitchenSinkFactory_ColorOfShapePtr) GetProcAddress(hLibrary, "kitchensink_factory_colorofshape");
+		#else // _WIN32
+		pWrapperTable->m_Factory_ColorOfShape = (PKitchenSinkFactory_ColorOfShapePtr) dlsym(hLibrary, "kitchensink_factory_colorofshape");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Factory_ColorOfShape == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
 		pWrapperTable->m_Factory_CreateSquare = (PKitchenSinkFactory_CreateSquarePtr) GetProcAddress(hLibrary, "kitchensink_factory_createsquare");
 		#else // _WIN32
 		pWrapperTable->m_Factory_CreateSquare = (PKitchenSinkFactory_CreateSquarePtr) dlsym(hLibrary, "kitchensink_factory_createsquare");
@@ -1814,6 +1829,24 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		dlerror();
 		#endif // _WIN32
 		if (pWrapperTable->m_Processor_NotifyObject == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_AddNamedCallback = (PKitchenSinkProcessor_AddNamedCallbackPtr) GetProcAddress(hLibrary, "kitchensink_processor_addnamedcallback");
+		#else // _WIN32
+		pWrapperTable->m_Processor_AddNamedCallback = (PKitchenSinkProcessor_AddNamedCallbackPtr) dlsym(hLibrary, "kitchensink_processor_addnamedcallback");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_AddNamedCallback == nullptr)
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		#ifdef _WIN32
+		pWrapperTable->m_Processor_CallNamed = (PKitchenSinkProcessor_CallNamedPtr) GetProcAddress(hLibrary, "kitchensink_processor_callnamed");
+		#else // _WIN32
+		pWrapperTable->m_Processor_CallNamed = (PKitchenSinkProcessor_CallNamedPtr) dlsym(hLibrary, "kitchensink_processor_callnamed");
+		dlerror();
+		#endif // _WIN32
+		if (pWrapperTable->m_Processor_CallNamed == nullptr)
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
 		#ifdef _WIN32
@@ -2292,6 +2325,10 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		if ( (eLookupError != 0) || (pWrapperTable->m_Triangle3_GetHeight == nullptr) )
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
+		eLookupError = (*pLookup)("kitchensink_factory_colorofshape", (void**)&(pWrapperTable->m_Factory_ColorOfShape));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Factory_ColorOfShape == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
 		eLookupError = (*pLookup)("kitchensink_factory_createsquare", (void**)&(pWrapperTable->m_Factory_CreateSquare));
 		if ( (eLookupError != 0) || (pWrapperTable->m_Factory_CreateSquare == nullptr) )
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
@@ -2350,6 +2387,14 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		
 		eLookupError = (*pLookup)("kitchensink_processor_notifyobject", (void**)&(pWrapperTable->m_Processor_NotifyObject));
 		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_NotifyObject == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_addnamedcallback", (void**)&(pWrapperTable->m_Processor_AddNamedCallback));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_AddNamedCallback == nullptr) )
+			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
+		
+		eLookupError = (*pLookup)("kitchensink_processor_callnamed", (void**)&(pWrapperTable->m_Processor_CallNamed));
+		if ( (eLookupError != 0) || (pWrapperTable->m_Processor_CallNamed == nullptr) )
 			return KITCHENSINK_ERROR_COULDNOTFINDLIBRARYEXPORT;
 		
 		eLookupError = (*pLookup)("kitchensink_processor_lendbuffer", (void**)&(pWrapperTable->m_Processor_LendBuffer));
@@ -3322,6 +3367,20 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 	 */
 	
 	/**
+	* CFactory::ColorOfShape - enum as return together with a class parameter (needs a wrapper)
+	* @param[in] pShape - a shape
+	* @return Green for a square, otherwise Blue
+	*/
+	eColor CFactory::ColorOfShape(classParam<CShape> pShape)
+	{
+		KitchenSinkHandle hShape = pShape.GetHandle();
+		eColor resultColor = (eColor) 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Factory_ColorOfShape(m_pHandle, hShape, &resultColor), false);
+		
+		return resultColor;
+	}
+	
+	/**
 	* CFactory::CreateSquare - class as return
 	* @param[in] dSideLength - side length
 	* @return new square
@@ -3548,6 +3607,31 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		CheckError(m_pWrapper->m_WrapperTable.m_Processor_NotifyObject(m_pHandle, pCallback, pUserData, &resultValue), false);
 		
 		return resultValue;
+	}
+	
+	/**
+	* CProcessor::AddNamedCallback - Registers a callback under a name, like lib3mf AddKeyWrappingCallback registers one per consumer. The same name replaces the callback, a null callback removes it
+	* @param[in] sName - name of the consumer
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	*/
+	void CProcessor::AddNamedCallback(const std::string & sName, const TransformCallback pCallback, const KitchenSink_pvoid pUserData)
+	{
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_AddNamedCallback(m_pHandle, sName.c_str(), pCallback, pUserData), false);
+	}
+	
+	/**
+	* CProcessor::CallNamed - Calls the callback that was registered under a name
+	* @param[in] sName - name of the consumer
+	* @param[in] nValue - value passed to the callback
+	* @return result of the callback
+	*/
+	KitchenSink_uint32 CProcessor::CallNamed(const std::string & sName, const KitchenSink_uint32 nValue)
+	{
+		KitchenSink_uint32 resultResult = 0;
+		CheckError(m_pWrapper->m_WrapperTable.m_Processor_CallNamed(m_pHandle, sName.c_str(), nValue, &resultResult), false);
+		
+		return resultResult;
 	}
 	
 	/**

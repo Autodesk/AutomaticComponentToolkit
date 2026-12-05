@@ -43,3 +43,5 @@ try {
 } finally {
 	if (instance) instance.delete();
 }
+
+wrapper.delete();

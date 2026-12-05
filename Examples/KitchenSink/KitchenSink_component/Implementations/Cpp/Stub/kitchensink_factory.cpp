@@ -70,6 +70,13 @@ bool CFactory::IsNothing(IShape* pInstance)
 	return pInstance == nullptr;
 }
 
+KitchenSink::eColor CFactory::ColorOfShape(IShape* pShape)
+{
+	if (pShape == nullptr)
+		throw EKitchenSinkInterfaceException(KITCHENSINK_ERROR_INVALIDPARAM);
+	return (dynamic_cast<ISquare*>(pShape) != nullptr) ? KitchenSink::eColor::Green : KitchenSink::eColor::Blue;
+}
+
 bool CFactory::SameInstance(IShape* pFirst, IShape* pSecond)
 {
 	return pFirst == pSecond;

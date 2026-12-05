@@ -594,6 +594,7 @@ public:
 	{
 	}
 	
+	inline eColor ColorOfShape(classParam<CShape> pShape);
 	inline PSquare CreateSquare(const KitchenSink_double dSideLength);
 	inline PShape CreateShape(const KitchenSink_uint32 nCorners);
 	inline void CreateTriangle(const KitchenSink_double dSideLength, PTriangle3 & pInstance);
@@ -625,6 +626,8 @@ public:
 	inline KitchenSink_uint32 Query(const QueryCallback pCallback, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
 	inline KitchenSink_uint64 TwoCallbacks(const TransformCallback pFirst, const CheckCallback pSecond, const KitchenSink_pvoid pUserData, const KitchenSink_uint32 nValue);
 	inline KitchenSink_uint32 NotifyObject(const ObjectCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline void AddNamedCallback(const std::string & sName, const TransformCallback pCallback, const KitchenSink_pvoid pUserData);
+	inline KitchenSink_uint32 CallNamed(const std::string & sName, const KitchenSink_uint32 nValue);
 	inline KitchenSink_uint32 LendBuffer(const MemoryCallback pCallback, const KitchenSink_pvoid pUserData);
 	inline void TransformBytes(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer);
 	inline void TransformBytesAnnounced(const BufferCallback pCallback, const KitchenSink_pvoid pUserData, const CInputVector<KitchenSink_uint8> & InputBuffer, std::vector<KitchenSink_uint8> & OutputBuffer);
@@ -1823,6 +1826,20 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 	 */
 	
 	/**
+	* CFactory::ColorOfShape - enum as return together with a class parameter (needs a wrapper)
+	* @param[in] pShape - a shape
+	* @return Green for a square, otherwise Blue
+	*/
+	eColor CFactory::ColorOfShape(classParam<CShape> pShape)
+	{
+		KitchenSinkHandle hShape = pShape.GetHandle();
+		eColor resultColor = (eColor) 0;
+		CheckError(kitchensink_factory_colorofshape(m_pHandle, hShape, &resultColor), false);
+		
+		return resultColor;
+	}
+	
+	/**
 	* CFactory::CreateSquare - class as return
 	* @param[in] dSideLength - side length
 	* @return new square
@@ -2049,6 +2066,31 @@ inline CBase* CWrapper::polymorphicFactory(KitchenSinkHandle pHandle)
 		CheckError(kitchensink_processor_notifyobject(m_pHandle, pCallback, pUserData, &resultValue), false);
 		
 		return resultValue;
+	}
+	
+	/**
+	* CProcessor::AddNamedCallback - Registers a callback under a name, like lib3mf AddKeyWrappingCallback registers one per consumer. The same name replaces the callback, a null callback removes it
+	* @param[in] sName - name of the consumer
+	* @param[in] pCallback - the callback
+	* @param[in] pUserData - opaque user data, passed to the callback
+	*/
+	void CProcessor::AddNamedCallback(const std::string & sName, const TransformCallback pCallback, const KitchenSink_pvoid pUserData)
+	{
+		CheckError(kitchensink_processor_addnamedcallback(m_pHandle, sName.c_str(), pCallback, pUserData), false);
+	}
+	
+	/**
+	* CProcessor::CallNamed - Calls the callback that was registered under a name
+	* @param[in] sName - name of the consumer
+	* @param[in] nValue - value passed to the callback
+	* @return result of the callback
+	*/
+	KitchenSink_uint32 CProcessor::CallNamed(const std::string & sName, const KitchenSink_uint32 nValue)
+	{
+		KitchenSink_uint32 resultResult = 0;
+		CheckError(kitchensink_processor_callnamed(m_pHandle, sName.c_str(), nValue, &resultResult), false);
+		
+		return resultResult;
 	}
 	
 	/**

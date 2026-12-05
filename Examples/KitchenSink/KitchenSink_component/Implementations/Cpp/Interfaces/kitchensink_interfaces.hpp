@@ -1144,6 +1144,13 @@ public:
 	}
 
 	/**
+	* IFactory::ColorOfShape - enum as return together with a class parameter (needs a wrapper)
+	* @param[in] pShape - a shape
+	* @return Green for a square, otherwise Blue
+	*/
+	virtual KitchenSink::eColor ColorOfShape(IShape* pShape) = 0;
+
+	/**
 	* IFactory::CreateSquare - class as return
 	* @param[in] dSideLength - side length
 	* @return new square
@@ -1277,6 +1284,22 @@ public:
 	* @return next value of the counter after the callback returned
 	*/
 	virtual KitchenSink_uint32 NotifyObject(const KitchenSink::ObjectCallback pCallback, const KitchenSink_pvoid pUserData) = 0;
+
+	/**
+	* IProcessor::AddNamedCallback - Registers a callback under a name, like lib3mf AddKeyWrappingCallback registers one per consumer. The same name replaces the callback, a null callback removes it
+	* @param[in] sName - name of the consumer
+	* @param[in] pCallback - callback function
+	* @param[in] nUserData - opaque user data, passed to the callback
+	*/
+	virtual void AddNamedCallback(const std::string & sName, const KitchenSink::TransformCallback pCallback, const KitchenSink_pvoid pUserData) = 0;
+
+	/**
+	* IProcessor::CallNamed - Calls the callback that was registered under a name
+	* @param[in] sName - name of the consumer
+	* @param[in] nValue - value passed to the callback
+	* @return result of the callback
+	*/
+	virtual KitchenSink_uint32 CallNamed(const std::string & sName, const KitchenSink_uint32 nValue) = 0;
 
 	/**
 	* IProcessor::LendBuffer - Calls the callback with the address and the size of the four bytes 1 2 3 4, and returns their sum after the callback returned (the callback may change them)

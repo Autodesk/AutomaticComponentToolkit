@@ -301,10 +301,20 @@ test('Factory.SameInstance', () => {
 	const a = factory.CreateSquare(1);
 	equal(factory.SameInstance(a, a), true); equal(factory.SameInstance(a, factory.CreateSquare(1)), false);
 });
+test('Factory.ColorOfShape (enum return together with a class parameter)', () => {
+	equal(factory.ColorOfShape(factory.CreateSquare(1)).value, 1);
+	equal(factory.ColorOfShape(factory.CreateShape(3)).value, 2);
+});
 test('Factory.CreateShape(5) throws', () => throwsError(() => factory.CreateShape(5)));
 test('Polygon.SetSideLength through the derived class', () => {
 	const s = factory.CreateSquare(1); s.SetSideLength(5);
 	equal(s.GetArea(), 25);
+});
+
+test('A struct created in JS is zero initialised', () => {
+	const v = new mod.sVec3();
+	equal(v.get_Coordinates0(), 0); equal(v.get_Coordinates1(), 0); equal(v.get_Coordinates2(), 0);
+	v.delete();
 });
 
 // ------------------------------------------------------------------ thread safety option
@@ -390,7 +400,7 @@ test('Processor.NotifyObject without a callback throws', () => throwsError(() =>
 test('Processor.LendBuffer (ReadMemory and WriteMemory on an address received by a callback)', () => {
 	let seen;
 	const sum = processor.LendBuffer((address, size) => {
-		seen = Array.from(mod.ReadMemory(address, Number(size)));
+		seen = Array.from(mod.ReadMemory(address, size));          // size is a BigInt, as the library passes it
 		mod.WriteMemory(address, Uint8Array.from([10, 20, 30, 40]));
 	});
 	sameArray(seen, [1, 2, 3, 4]); equal(sum, 100);
@@ -414,6 +424,42 @@ test('Processor.TransformBytes (input array, out array, status, two step protoco
 test('Processor.TransformBytesAnnounced (capacity smaller than the announced size)', () => {
 	const result = processor.TransformBytesAnnounced(() => ({ Output: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), Status: 8 }), Uint8Array.from([9, 9, 9]));
 	sameArray(Array.from(result.Output), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+test('Processor.TransformBytes: an error without any array (only a status) is an empty result, not a TypeError', () => {
+	const result = processor.TransformBytes(() => ({ Status: 0 }), Uint8Array.from([1]));
+	equal(result.Output.length, 0);
+});
+test('Processor.TransformBytesAnnounced: more data than the library can hold is an error, not silent zeros', () => {
+	let calls = 0;
+	throwsError(() => processor.TransformBytesAnnounced(() => {
+		calls++;
+		return calls === 1 ? { Output: Uint8Array.of(1, 2), Status: 2 } : { Output: new Uint8Array(100), Status: 100 };
+	}, Uint8Array.from([9, 9, 9])));
+});
+test('Processor.AddNamedCallback keeps one callback per name (two consumers)', () => {
+	processor.AddNamedCallback('a', (v) => v + 1);
+	processor.AddNamedCallback('b', (v) => v + 2);
+	equal(processor.CallNamed('a', 10), 11);      // the callback of a is still alive after b was added
+	equal(processor.CallNamed('b', 10), 12);
+	processor.AddNamedCallback('a', (v) => v + 100);   // the same name replaces
+	equal(processor.CallNamed('a', 10), 110); equal(processor.CallNamed('b', 10), 12);
+	processor.AddNamedCallback('a', null);          // null removes
+	throwsError(() => processor.CallNamed('a', 1)); equal(processor.CallNamed('b', 1), 3);
+});
+test('ClearCallbacks releases the JS functions of an object, later library calls are safe, registering again works', () => {
+	equal(typeof processor.ClearCallbacks, 'function');
+	processor.AddNamedCallback('d', (v) => v + 1);
+	equal(processor.CallNamed('d', 1), 2);
+	processor.ClearCallbacks();
+	processor.CallNamed('d', 1);                          // the library still has the callback, no function runs, no crash
+	processor.AddNamedCallback('d', (v) => v + 5);
+	equal(processor.CallNamed('d', 1), 6);
+	processor.ClearCallbacks(); processor.ClearCallbacks();   // calling it twice is fine
+});
+test('Processor.AddNamedCallback: a failing registration keeps the previous callback', () => {
+	processor.AddNamedCallback('c', (v) => v * 2);
+	throwsError(() => processor.AddNamedCallback('', (v) => v));    // the library rejects an empty name
+	equal(processor.CallNamed('c', 4), 8);
 });
 test('Processor.TransformBytes with an empty result', () => {
 	const result = processor.TransformBytes(() => ({ Output: new Uint8Array(0), Status: 0 }), Uint8Array.from([1]));
