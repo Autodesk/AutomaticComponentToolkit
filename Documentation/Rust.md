@@ -21,6 +21,10 @@ libprimes = { path = "LibPrimes_component/Bindings/Rust" }
 
 Unless ACT is called with `-suppressexamples`, ACT also writes a small application to `Examples/Rust`.
 
+## Requirements
+
+Rust 1.65 or newer. Older compilers down to 1.57 build the crates but warn about nested `unsafe` blocks.
+
 ## Using a component
 
 ```rust

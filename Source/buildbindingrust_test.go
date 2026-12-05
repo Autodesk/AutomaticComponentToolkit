@@ -275,7 +275,7 @@ func TestRustGeneratedCargo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range []string{`name = "rusttest"`, `version = "1.2.3"`, `description = "Rust bindings of Rust Test Library"`} {
+	for _, e := range []string{`name = "rusttest"`, `version = "1.2.3"`, `rust-version = "1.65"`, `description = "Rust bindings of Rust Test Library"`} {
 		if !strings.Contains(string(cargo), e) {
 			t.Errorf("Cargo.toml does not contain %q:\n%s", e, cargo)
 		}

@@ -228,6 +228,8 @@ func buildRustCargo(component ComponentDefinition, w LanguageWriter) {
 	rl(w, fmt.Sprintf("name = \"%s\"", strings.ToLower(component.NameSpace)))
 	rl(w, fmt.Sprintf("version = \"%s\"", component.Version))
 	rl(w, "edition = \"2021\"")
+	// older compilers build the crate too, but warn about nested unsafe blocks
+	rl(w, "rust-version = \"1.65\"")
 	rl(w, fmt.Sprintf("description = \"Rust bindings of %s\"", strings.ReplaceAll(component.LibraryName, "\"", "'")))
 	if len(component.ImportComponents) > 0 {
 		rl(w, "")
