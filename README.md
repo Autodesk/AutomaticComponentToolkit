@@ -78,6 +78,15 @@ ACT supports generation of bindings or implementation stubs for C++, C, Pascal, 
 | C++            | ![](Documentation/images/Tick.png) mature             | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   | in        | +          | +         | + |
 | Pascal         | ![](Documentation/images/Tick.png) mature             | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   | in        | -          | +         | + |
 
+#### WebAssembly binding notes
+The WASM binding is generated as one `<base>_bindings.cpp` for Emscripten (embind). It wraps the generated C++ binding, so the component definition must list a `Cpp` binding as well as `WASM`. The generated `Examples/WASM/buildExample.py` builds the component with `em++` and runs the examples with node; it also writes TypeScript declarations (`.d.ts`).
+
+* Objects returned by the library are handles to C++ objects. Call `.delete()` on them (and on struct wrappers) when you are done.
+* C++ exceptions surface as JavaScript errors; the library's error message is in `e.message`.
+* 64 bit integers and `pointer` values are `BigInt` in JavaScript.
+* Basic arrays are exchanged as typed arrays (`Float32Array`, `BigUint64Array`, ...). Structs whose members share one numeric type are exchanged as one interleaved typed array; other structs as an object with one typed array per member.
+* A function of the IDL that takes a callback takes a JavaScript function instead, and the user data pointer is hidden. The result is the return value of the function (several results as an object keyed by parameter name). Callbacks with class parameters or array out-parameters are not supported yet.
+
 
 ## Example
 A complete example of the implementation and usage of an ACT component can be found in [Examples/Primes](Examples/Primes).
