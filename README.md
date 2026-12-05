@@ -24,6 +24,8 @@ __Not using ACT for any of these purposes will either make you one of those thre
 The IDL file defines the types and functions of your API and serves as the source for the automatically generated Code.
 The exact schema of the IDL and explanation of each element is described in [Documentation/IDL.md](Documentation/IDL.md).
 
+Notes on the WebAssembly bindings are in [Documentation/WASM.md](Documentation/WASM.md).
+
 ### Thin C89-API
 A thin C89-API is a C header file that declares all functions, structs, enums and constants exported by your software component. The C89-API unambiguously defines the binary interface (ABI) of the component.
 
@@ -77,21 +79,6 @@ ACT supports generation of bindings or implementation stubs for C++, C, Pascal, 
 |:--------------:|:-----------------------------------------------------:|:-----------------:|:---------:|:-------------:|:-------------:|:-------------:|:-------------:|:----------:|:-----------:|:---------:|:----------:|:---------:|:---------:|
 | C++            | ![](Documentation/images/Tick.png) mature             | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   | in        | +          | +         | + |
 | Pascal         | ![](Documentation/images/Tick.png) mature             | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   | in        | -          | +         | + |
-
-#### WebAssembly binding notes
-The WASM binding is generated as one `<base>_bindings.cpp` for Emscripten (embind). It wraps the generated C++ binding, so the component definition must list a `Cpp` binding as well as `WASM`. The generated `Examples/WASM/buildExample.py` builds the component with `em++` and runs the examples with node; it also writes TypeScript declarations (`.d.ts`).
-
-* Objects returned by the library are handles to C++ objects. Call `.delete()` on them (and on struct wrappers) when you are done.
-* C++ exceptions surface as JavaScript errors; the library's error message is in `e.message`.
-* 64 bit integers and `pointer` values are `BigInt` in JavaScript.
-* Basic arrays are exchanged as typed arrays (`Float32Array`, `BigUint64Array`, ...). Structs whose members share one numeric type are exchanged as one interleaved typed array; other structs as an object with one typed array per member.
-* A function of the IDL that takes a callback takes a JavaScript function instead (`null` removes it), and the user data pointer is hidden. The function receives the in-parameters of the callback type in IDL order. Its result is the return value of the function: one result directly, several results as an object keyed by parameter name. An exception thrown by the function reaches the caller of the method that triggered the callback.
-  * A class argument arrives as an object of its most derived type, and the JavaScript object owns a reference: call `.delete()` on it.
-  * An array out-parameter is returned as a typed array (or a plain array). The library may call the callback once to ask for the size and again to fetch the data, so the function can run more than once per library call.
-  * Some libraries pass the address of a buffer as an integer (a `uint64` or `pointer`, for example a write callback). `ReadMemory(address, length)` copies bytes from such an address into a `Uint8Array`, and `WriteMemory(address, bytes)` copies bytes to it. Both are functions of the module and are only generated for components that have callbacks.
-  * A callback type is not supported if it has an enum or struct parameter of an imported component, or a class parameter of an imported component.
-* Classes of imported components can be passed as parameters and returned. Methods that take or return an enum or struct of an imported component are not exposed (the generated file lists them as skipped).
-* Link the module with `ENVIRONMENT=web,worker,node` to run it in a browser (this is the default of the generated build script). The KitchenSink test passes in headless Chrome and in node, with Emscripten 4.0.21 and 7.0.1.
 
 ## Example
 A complete example of the implementation and usage of an ACT component can be found in [Examples/Primes](Examples/Primes).
