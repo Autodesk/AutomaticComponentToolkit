@@ -120,4 +120,4 @@ wrapper.inject_numbers(&numbers)?;
 
 The binding is tested on macOS (arm64) and in the Linux image of the CI, and its Windows code path is checked with `cargo check --target x86_64-pc-windows-gnu`. Generated crates build without warnings with `cargo clippy`.
 
-Not supported: the `enumarray` parameter type.
+The `enumarray` parameter type is accepted by the IDL but no binding of ACT generates it, so the Rust binding does not either.
