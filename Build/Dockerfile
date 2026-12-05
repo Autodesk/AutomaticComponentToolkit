@@ -29,7 +29,7 @@ RUN dnf -y module enable python39 && \
 # RUN dnf -y install libicu libicu-devel
 
 # Free Pascal 3.0.4
-RUN (cd /opt && curl -O -L 'http://downloads.sourceforge.net/project/freepascal/Linux/3.0.4/fpc-3.0.4-1.x86_64.rpm' \
+RUN (cd /opt && curl -f -O -L --retry 5 --retry-delay 5 -C - 'https://downloads.freepascal.org/fpc/dist/3.0.4/x86_64-linux/fpc-3.0.4-1.x86_64.rpm' \
     && rpm -i fpc-3.0.4-1.x86_64.rpm)
 
 # Go
