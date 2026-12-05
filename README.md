@@ -66,6 +66,7 @@ ACT supports generation of bindings or implementation stubs for C++, C, Pascal, 
 | Python3         | ![](Documentation/images/Tick.png) complete (but not very pythonic) | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | - |
 | Golang         | ![](Documentation/images/Tick.png) mature                  | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | - |
 | NodeJS          | ![](Documentation/images/O.png) partial support            | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |     ?    |      ?      |     -     |         +        | - | - |
+| WebAssembly (Emscripten) | ![](Documentation/images/O.png) partial support | Browser, Node.js | in,out,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |     -     |         +        | - | - |
 | C#              | ![](Documentation/images/O.png) experimental               | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |      -     |      -      |     -     |         +        | - | - |
 | Java            | ![](Documentation/images/Tick.png) experimental            | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |    in,out  |    in,out   |    in     |         +        | + | - |
 | PHP             | ![](Documentation/images/X.png) not implemented            | Win, Linux, MacOS | -         | -             |       -       |       -       |      -        |       -    |      -      |     -     |         -        | - | - |
@@ -80,6 +81,8 @@ ACT supports generation of bindings or implementation stubs for C++, C, Pascal, 
 ## Example
 A complete example of the implementation and usage of an ACT component can be found in [Examples/Primes](Examples/Primes).
 This folder also contains a complete [Tutorial](Examples/Primes/Tutorial.md) to set up this example project.
+
+[Examples/KitchenSink](Examples/KitchenSink) is a deliberately artificial component that uses every construct of the IDL: all types in every direction, structs, arrays, class hierarchies, callbacks and more. It is not meant to be a model for a real library, but it is a good resource for building and testing language bindings and for reproducing binding issues.
 
 ## Background: the hourglass pattern-API for shared software components
 A very clean approach to creating software components is the hourglass pattern for APIs.
