@@ -11,6 +11,7 @@ echo "Build and test examples"
 ./Calculator/build.sh
 ./UnitTest/build.sh
 ./Primes/build.sh
+./KitchenSink/build.sh
 #./OptionalClass/build.sh
 #./ThreadSafety/build.sh
 
