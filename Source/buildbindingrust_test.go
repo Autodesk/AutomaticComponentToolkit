@@ -282,25 +282,20 @@ func TestRustGeneratedCargo(t *testing.T) {
 	}
 }
 
-// the generated crate has to compile without warnings, which needs cargo
+// the generated crate has to compile without warnings, which needs cargo (and clippy, if it is installed)
 func TestRustGeneratedBindingCompiles(t *testing.T) {
 	if _, err := exec.LookPath("cargo"); err != nil {
 		t.Skip("cargo is not available")
 	}
 	crate, _ := generateRustTestComponent(t)
-	command := exec.Command("cargo", "clippy", "--quiet", "--", "-D", "warnings")
+	arguments := []string{"check", "--quiet"}
+	if exec.Command("cargo", "clippy", "--version").Run() == nil {
+		arguments = []string{"clippy", "--quiet"}
+	}
+	command := exec.Command("cargo", arguments...)
 	command.Dir = crate
-	command.Env = append(os.Environ(), "CARGO_TARGET_DIR="+t.TempDir())
-	output, err := command.CombinedOutput()
-	if err != nil {
-		if strings.Contains(string(output), "no such command: `clippy`") {
-			command = exec.Command("cargo", "check", "--quiet")
-			command.Dir = crate
-			command.Env = append(os.Environ(), "CARGO_TARGET_DIR="+t.TempDir())
-			output, err = command.CombinedOutput()
-		}
-		if err != nil {
-			t.Fatalf("the generated crate does not compile:\n%s", output)
-		}
+	command.Env = append(os.Environ(), "CARGO_TARGET_DIR="+t.TempDir(), "RUSTFLAGS=-D warnings")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("the generated crate does not compile without warnings (cargo %s):\n%s", arguments[0], output)
 	}
 }
