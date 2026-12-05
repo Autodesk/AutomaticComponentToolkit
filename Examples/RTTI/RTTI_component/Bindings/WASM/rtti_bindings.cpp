@@ -15,6 +15,8 @@ Interface version: 1.0.0
 #include <iostream>
 #include <vector>
 #include <string>
+#include <cstring>
+#include <stdexcept>
 #include <emscripten.h>
 #include <emscripten/bind.h>
 #include "Cpp/rtti_implicit.hpp"
@@ -22,12 +24,46 @@ Interface version: 1.0.0
 using namespace emscripten;
 using namespace RTTI;
 
+// Copies a block of arithmetic values into a new JS typed array (a copy, safe against memory growth)
+template <typename T>
+static emscripten::val wasmTypedArrayFromPointer(const char* typedArrayName, const T* values, size_t count) {
+    emscripten::val ctor = emscripten::val::global(typedArrayName);
+    if (count == 0) {
+        return ctor.new_(0);
+    }
+    return ctor.new_(emscripten::val(emscripten::typed_memory_view(count, values)));
+}
+
+template <typename T>
+static emscripten::val wasmTypedArrayToJS(const char* typedArrayName, const std::vector<T>& values) {
+    return wasmTypedArrayFromPointer(typedArrayName, values.data(), values.size());
+}
+
+// Converts a vector of values without a typed array equivalent to a plain JS array
+template <typename T>
+static emscripten::val wasmPlainArrayToJS(const std::vector<T>& values) {
+    emscripten::val result = emscripten::val::array();
+    for (const auto& value : values) {
+        result.call<void>("push", value);
+    }
+    return result;
+}
+
 static void wrap_Wrapper_ReleaseInstance(CWrapper &self, PBase& Instance) {
     self.ReleaseInstance(classParam(Instance));
 }
 
 static void wrap_Wrapper_AcquireInstance(CWrapper &self, PBase& Instance) {
     self.AcquireInstance(classParam(Instance));
+}
+
+static void wrap_Wrapper_InjectComponent(CWrapper &self, const std::string& NameSpace, const uint64_t& SymbolAddressMethod) {
+    self.InjectComponent(NameSpace, reinterpret_cast<void*>(static_cast<uintptr_t>(SymbolAddressMethod)));
+}
+
+static uint64_t wrap_Wrapper_GetSymbolLookupMethod(CWrapper &self) {
+    auto result = self.GetSymbolLookupMethod();
+    return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(result));
 }
 
 static emscripten::val wrap_AnimalIterator_GetNextOptinalAnimal(CAnimalIterator &self) {
