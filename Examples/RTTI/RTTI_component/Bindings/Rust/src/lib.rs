@@ -25,7 +25,7 @@ mod dynlib {
   use super::*;
   use std::ffi::CStr;
   type DynResult<T> = std::result::Result<T, String>;
-  #[link(name = "dl")]
+  #[cfg_attr(any(target_os = "linux", target_os = "android"), link(name = "dl"))]
   extern "C" {
     fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -78,22 +78,27 @@ mod dynlib {
 #[cfg(windows)]
 mod dynlib {
   use super::*;
+  use std::ffi::OsStr;
+  use std::os::windows::ffi::OsStrExt;
   type DynResult<T> = std::result::Result<T, String>;
-  type HMODULE = *mut c_void;
+  type HModule = *mut c_void;
   #[link(name = "kernel32")]
   extern "system" {
-    fn LoadLibraryA(lpLibFileName: *const c_char) -> HMODULE;
-    fn GetProcAddress(hModule: HMODULE, lpProcName: *const c_char) -> *mut c_void;
-    fn FreeLibrary(hModule: HMODULE) -> i32;
+    fn LoadLibraryW(lpLibFileName: *const u16) -> HModule;
+    fn GetProcAddress(hModule: HModule, lpProcName: *const c_char) -> *mut c_void;
+    fn FreeLibrary(hModule: HModule) -> i32;
     fn GetLastError() -> u32;
   }
   pub struct Library {
-    handle: HMODULE,
+    handle: HModule,
   }
   impl Library {
     pub unsafe fn new(path: &str) -> DynResult<Self> {
-      let cpath = CString::new(path).map_err(|_| "library path contains NUL".to_string())?;
-      let handle = LoadLibraryA(cpath.as_ptr());
+      if path.contains('\0') {
+        return Err("library path contains NUL".to_string());
+      }
+      let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+      let handle = LoadLibraryW(wide.as_ptr());
       if handle.is_null() {
         return Err(last_error());
       }
@@ -302,9 +307,13 @@ impl Inner {
   }
 }
 
+mod private {
+  pub trait Sealed {}
+}
+
 /// Implemented by all classes of the library. Allows to narrow an instance to a more specific class
 /// with `Base::is` and `downcast`, which Rust cannot do automatically for returned instances.
-pub trait Class: Sized {
+pub trait Class: private::Sealed + Sized {
   #[doc(hidden)]
   const TYPE_IDS: &'static [u64];
   #[doc(hidden)]
@@ -432,12 +441,12 @@ impl Base {
   /// # Returns
   /// * `class_type_id` - Class type as a 64 bits integer
   pub fn class_type_id(&self) -> Result<u64> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut class_type_id: u64 = 0;
-    let code = unsafe { (inner.api.rtti_base_classtypeid)(handle, &mut class_type_id) };
-    inner.check(handle, code)?;
-    Ok(class_type_id)
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_class_type_id: u64 = 0;
+    let __act_code = unsafe { (__act_inner.api.rtti_base_classtypeid)(__act_handle, &mut __act_out_class_type_id) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(__act_out_class_type_id)
   }
 }
 
@@ -461,6 +470,8 @@ impl fmt::Debug for Base {
     f.debug_struct("Base").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for Base {}
 
 impl Class for Base {
   const TYPE_IDS: &'static [u64] = &[0x1549AD28813DAE05, 0x8B40467DA6D327AF, 0xBC9D5FA7750C1020, 0x6756AA8EA5802EC3, 0x9751971BD2C2D958, 0x08D007E7B5F7BAF4, 0x5F6826EF909803B2, 0x8E551B208A2E8321, 0xF1917FE6BBE77831, 0x2262ABE80A5E7878];
@@ -565,17 +576,17 @@ impl Animal {
   /// # Returns
   /// * `result` - 
   pub fn name(&self) -> Result<String> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut needed_result: u32 = 0;
-    let mut filled_result: u32 = 0;
-    let mut buffer_result: Vec<u8> = Vec::new();
-    let code = unsafe { (inner.api.rtti_animal_name)(handle, 0, &mut needed_result, ptr::null_mut()) };
-    inner.check(handle, code)?;
-    buffer_result.resize(needed_result as usize, 0);
-    let code = unsafe { (inner.api.rtti_animal_name)(handle, buffer_result.len() as u32, &mut filled_result, buffer_result.as_mut_ptr() as *mut c_char) };
-    inner.check(handle, code)?;
-    Ok(string_from_buffer(&buffer_result, filled_result))
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_needed_result: u32 = 0;
+    let mut __act_filled_result: u32 = 0;
+    let mut __act_buffer_result: Vec<u8> = Vec::new();
+    let __act_code = unsafe { (__act_inner.api.rtti_animal_name)(__act_handle, 0, &mut __act_needed_result, ptr::null_mut()) };
+    __act_inner.check(__act_handle, __act_code)?;
+    __act_buffer_result.resize(__act_needed_result as usize, 0);
+    let __act_code = unsafe { (__act_inner.api.rtti_animal_name)(__act_handle, __act_buffer_result.len() as u32, &mut __act_filled_result, __act_buffer_result.as_mut_ptr() as *mut c_char) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(string_from_buffer(&__act_buffer_result, __act_filled_result))
   }
 }
 
@@ -596,6 +607,8 @@ impl fmt::Debug for Animal {
     f.debug_struct("Animal").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for Animal {}
 
 impl Class for Animal {
   const TYPE_IDS: &'static [u64] = &[0x8B40467DA6D327AF, 0xBC9D5FA7750C1020, 0x6756AA8EA5802EC3, 0x9751971BD2C2D958, 0x08D007E7B5F7BAF4, 0x5F6826EF909803B2, 0x8E551B208A2E8321];
@@ -690,6 +703,8 @@ impl fmt::Debug for Mammal {
   }
 }
 
+impl private::Sealed for Mammal {}
+
 impl Class for Mammal {
   const TYPE_IDS: &'static [u64] = &[0xBC9D5FA7750C1020, 0x9751971BD2C2D958, 0x08D007E7B5F7BAF4];
   const TYPE_ID: u64 = 0xBC9D5FA7750C1020;
@@ -783,6 +798,8 @@ impl fmt::Debug for Reptile {
   }
 }
 
+impl private::Sealed for Reptile {}
+
 impl Class for Reptile {
   const TYPE_IDS: &'static [u64] = &[0x6756AA8EA5802EC3, 0x5F6826EF909803B2, 0x8E551B208A2E8321];
   const TYPE_ID: u64 = 0x6756AA8EA5802EC3;
@@ -853,6 +870,8 @@ impl fmt::Debug for Giraffe {
   }
 }
 
+impl private::Sealed for Giraffe {}
+
 impl Class for Giraffe {
   const TYPE_IDS: &'static [u64] = &[0x9751971BD2C2D958];
   const TYPE_ID: u64 = 0x9751971BD2C2D958;
@@ -918,10 +937,10 @@ impl Tiger {
 
   /// Roar like a tiger
   pub fn roar(&self) -> Result<()> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let code = unsafe { (inner.api.rtti_tiger_roar)(handle) };
-    inner.check(handle, code)?;
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let __act_code = unsafe { (__act_inner.api.rtti_tiger_roar)(__act_handle) };
+    __act_inner.check(__act_handle, __act_code)?;
     Ok(())
   }
 }
@@ -931,6 +950,8 @@ impl fmt::Debug for Tiger {
     f.debug_struct("Tiger").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for Tiger {}
 
 impl Class for Tiger {
   const TYPE_IDS: &'static [u64] = &[0x08D007E7B5F7BAF4];
@@ -1002,6 +1023,8 @@ impl fmt::Debug for Snake {
   }
 }
 
+impl private::Sealed for Snake {}
+
 impl Class for Snake {
   const TYPE_IDS: &'static [u64] = &[0x5F6826EF909803B2];
   const TYPE_ID: u64 = 0x5F6826EF909803B2;
@@ -1072,6 +1095,8 @@ impl fmt::Debug for Turtle {
   }
 }
 
+impl private::Sealed for Turtle {}
+
 impl Class for Turtle {
   const TYPE_IDS: &'static [u64] = &[0x8E551B208A2E8321];
   const TYPE_ID: u64 = 0x8E551B208A2E8321;
@@ -1140,12 +1165,12 @@ impl AnimalIterator {
   /// # Returns
   /// * `animal` - 
   pub fn get_next_animal(&self) -> Result<Option<Animal>> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut animal: Handle = ptr::null_mut();
-    let code = unsafe { (inner.api.rtti_animaliterator_getnextanimal)(handle, &mut animal) };
-    inner.check(handle, code)?;
-    Ok(if animal.is_null() { None } else { Some(Animal::from_handle(inner.clone(), animal)) })
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_animal: Handle = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.rtti_animaliterator_getnextanimal)(__act_handle, &mut __act_out_animal) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(if __act_out_animal.is_null() { None } else { Some(Animal::from_handle(__act_inner.clone(), __act_out_animal)) })
   }
 
   /// Return next animal
@@ -1154,13 +1179,13 @@ impl AnimalIterator {
   /// * `animal` - 
   /// * `error` - 
   pub fn get_next_optinal_animal(&self) -> Result<(Option<Animal>, bool)> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut animal: Handle = ptr::null_mut();
-    let mut error: bool = false;
-    let code = unsafe { (inner.api.rtti_animaliterator_getnextoptinalanimal)(handle, &mut animal, &mut error) };
-    inner.check(handle, code)?;
-    Ok((if animal.is_null() { None } else { Some(Animal::from_handle(inner.clone(), animal)) }, error))
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_animal: Handle = ptr::null_mut();
+    let mut __act_out_error: bool = false;
+    let __act_code = unsafe { (__act_inner.api.rtti_animaliterator_getnextoptinalanimal)(__act_handle, &mut __act_out_animal, &mut __act_out_error) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok((if __act_out_animal.is_null() { None } else { Some(Animal::from_handle(__act_inner.clone(), __act_out_animal)) }, __act_out_error))
   }
 
   /// Return next animal
@@ -1169,13 +1194,13 @@ impl AnimalIterator {
   /// * `animal` - 
   /// * `error` - 
   pub fn get_next_mandatory_animal(&self) -> Result<(Option<Animal>, bool)> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut animal: Handle = ptr::null_mut();
-    let mut error: bool = false;
-    let code = unsafe { (inner.api.rtti_animaliterator_getnextmandatoryanimal)(handle, &mut animal, &mut error) };
-    inner.check(handle, code)?;
-    Ok((if animal.is_null() { None } else { Some(Animal::from_handle(inner.clone(), animal)) }, error))
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_animal: Handle = ptr::null_mut();
+    let mut __act_out_error: bool = false;
+    let __act_code = unsafe { (__act_inner.api.rtti_animaliterator_getnextmandatoryanimal)(__act_handle, &mut __act_out_animal, &mut __act_out_error) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok((if __act_out_animal.is_null() { None } else { Some(Animal::from_handle(__act_inner.clone(), __act_out_animal)) }, __act_out_error))
   }
 }
 
@@ -1184,6 +1209,8 @@ impl fmt::Debug for AnimalIterator {
     f.debug_struct("AnimalIterator").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for AnimalIterator {}
 
 impl Class for AnimalIterator {
   const TYPE_IDS: &'static [u64] = &[0xF1917FE6BBE77831];
@@ -1253,12 +1280,12 @@ impl Zoo {
   /// # Returns
   /// * `iterator` - 
   pub fn iterator(&self) -> Result<AnimalIterator> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut iterator: Handle = ptr::null_mut();
-    let code = unsafe { (inner.api.rtti_zoo_iterator)(handle, &mut iterator) };
-    inner.check(handle, code)?;
-    Ok(AnimalIterator::from_handle(inner.clone(), iterator))
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_iterator: Handle = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.rtti_zoo_iterator)(__act_handle, &mut __act_out_iterator) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(AnimalIterator::from_handle(__act_inner.clone(), __act_out_iterator))
   }
 }
 
@@ -1267,6 +1294,8 @@ impl fmt::Debug for Zoo {
     f.debug_struct("Zoo").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for Zoo {}
 
 impl Class for Zoo {
   const TYPE_IDS: &'static [u64] = &[0x2262ABE80A5E7878];
@@ -1343,13 +1372,13 @@ impl Wrapper {
   /// * `minor` - returns the minor version of this library
   /// * `micro` - returns the micro version of this library
   pub fn get_version(&self) -> Result<(u32, u32, u32)> {
-    let inner = &self.inner;
-    let mut major: u32 = 0;
-    let mut minor: u32 = 0;
-    let mut micro: u32 = 0;
-    let code = unsafe { (inner.api.rtti_getversion)(&mut major, &mut minor, &mut micro) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok((major, minor, micro))
+    let __act_inner = &self.inner;
+    let mut __act_out_major: u32 = 0;
+    let mut __act_out_minor: u32 = 0;
+    let mut __act_out_micro: u32 = 0;
+    let __act_code = unsafe { (__act_inner.api.rtti_getversion)(&mut __act_out_major, &mut __act_out_minor, &mut __act_out_micro) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok((__act_out_major, __act_out_minor, __act_out_micro))
   }
 
   /// Returns the last error recorded on this object
@@ -1361,27 +1390,30 @@ impl Wrapper {
   /// * `error_message` - Message of the last error
   /// * `has_error` - Is there a last error to query
   pub fn get_last_error(&self, instance: &Base) -> Result<(String, bool)> {
-    let inner = &self.inner;
-    let mut needed_error_message: u32 = 0;
-    let mut filled_error_message: u32 = 0;
-    let mut buffer_error_message: Vec<u8> = Vec::new();
-    let mut has_error: bool = false;
-    let code = unsafe { (inner.api.rtti_getlasterror)(instance.handle(), 0, &mut needed_error_message, ptr::null_mut(), &mut has_error) };
-    inner.check(ptr::null_mut(), code)?;
-    buffer_error_message.resize(needed_error_message as usize, 0);
-    let code = unsafe { (inner.api.rtti_getlasterror)(instance.handle(), buffer_error_message.len() as u32, &mut filled_error_message, buffer_error_message.as_mut_ptr() as *mut c_char, &mut has_error) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok((string_from_buffer(&buffer_error_message, filled_error_message), has_error))
+    let __act_inner = &self.inner;
+    let mut __act_needed_error_message: u32 = 0;
+    let mut __act_filled_error_message: u32 = 0;
+    let mut __act_buffer_error_message: Vec<u8> = Vec::new();
+    let mut __act_out_has_error: bool = false;
+    let __act_code = unsafe { (__act_inner.api.rtti_getlasterror)(instance.handle(), 0, &mut __act_needed_error_message, ptr::null_mut(), &mut __act_out_has_error) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    __act_buffer_error_message.resize(__act_needed_error_message as usize, 0);
+    let __act_code = unsafe { (__act_inner.api.rtti_getlasterror)(instance.handle(), __act_buffer_error_message.len() as u32, &mut __act_filled_error_message, __act_buffer_error_message.as_mut_ptr() as *mut c_char, &mut __act_out_has_error) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok((string_from_buffer(&__act_buffer_error_message, __act_filled_error_message), __act_out_has_error))
   }
 
   /// Releases shared ownership of an Instance
   ///
   /// # Arguments
   /// * `instance` - Instance Handle
-  pub fn release_instance(&self, instance: &Base) -> Result<()> {
-    let inner = &self.inner;
-    let code = unsafe { (inner.api.rtti_releaseinstance)(instance.handle()) };
-    inner.check(ptr::null_mut(), code)?;
+  ///
+  /// # Safety
+  /// Decrements the reference count of an instance that is still owned by Rust and will be released again on drop. Only call this if a matching extra reference was previously acquired.
+  pub unsafe fn release_instance(&self, instance: &Base) -> Result<()> {
+    let __act_inner = &self.inner;
+    let __act_code = unsafe { (__act_inner.api.rtti_releaseinstance)(instance.handle()) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     Ok(())
   }
 
@@ -1390,9 +1422,9 @@ impl Wrapper {
   /// # Arguments
   /// * `instance` - Instance Handle
   pub fn acquire_instance(&self, instance: &Base) -> Result<()> {
-    let inner = &self.inner;
-    let code = unsafe { (inner.api.rtti_acquireinstance)(instance.handle()) };
-    inner.check(ptr::null_mut(), code)?;
+    let __act_inner = &self.inner;
+    let __act_code = unsafe { (__act_inner.api.rtti_acquireinstance)(instance.handle()) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     Ok(())
   }
 
@@ -1406,11 +1438,11 @@ impl Wrapper {
   /// The library passes symbol_address_method on to callbacks or uses it as is: callback functions must follow the C ABI,
   /// must not panic, and pointers must stay valid for as long as the library may use them.
   pub unsafe fn inject_component(&self, name_space: &str, symbol_address_method: *mut c_void) -> Result<()> {
-    let inner = &self.inner;
-    let c_name_space = CString::new(name_space)
+    let __act_inner = &self.inner;
+    let __act_c_name_space = CString::new(name_space)
       .map_err(|_| Error::new(error_code::INVALIDPARAM, "the string parameter name_space contains a NUL byte"))?;
-    let code = unsafe { (inner.api.rtti_injectcomponent)(c_name_space.as_ptr(), symbol_address_method) };
-    inner.check(ptr::null_mut(), code)?;
+    let __act_code = unsafe { (__act_inner.api.rtti_injectcomponent)(__act_c_name_space.as_ptr(), symbol_address_method) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     Ok(())
   }
 
@@ -1419,11 +1451,11 @@ impl Wrapper {
   /// # Returns
   /// * `symbol_lookup_method` - Address of the SymbolAddressMethod
   pub fn get_symbol_lookup_method(&self) -> Result<*mut c_void> {
-    let inner = &self.inner;
-    let mut symbol_lookup_method: *mut c_void = ptr::null_mut();
-    let code = unsafe { (inner.api.rtti_getsymbollookupmethod)(&mut symbol_lookup_method) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok(symbol_lookup_method)
+    let __act_inner = &self.inner;
+    let mut __act_out_symbol_lookup_method: *mut c_void = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.rtti_getsymbollookupmethod)(&mut __act_out_symbol_lookup_method) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok(__act_out_symbol_lookup_method)
   }
 
   /// Create a new zoo with animals
@@ -1431,10 +1463,10 @@ impl Wrapper {
   /// # Returns
   /// * `instance` - 
   pub fn create_zoo(&self) -> Result<Zoo> {
-    let inner = &self.inner;
-    let mut instance: Handle = ptr::null_mut();
-    let code = unsafe { (inner.api.rtti_createzoo)(&mut instance) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok(Zoo::from_handle(inner.clone(), instance))
+    let __act_inner = &self.inner;
+    let mut __act_out_instance: Handle = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.rtti_createzoo)(&mut __act_out_instance) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok(Zoo::from_handle(__act_inner.clone(), __act_out_instance))
   }
 }

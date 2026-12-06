@@ -31,7 +31,6 @@ fn main() -> calculation::Result<()> {
     let s = calc.add()?.get_value()?;
     println!("newSum={}", s);
     assert_eq!(s, 25.0);
-    // the shortcut generated for imported components: wrapper.numbers() gives access to the injected wrapper
     println!("multiply={}", calc.multiply()?.get_value()?);
     Ok(())
 }

@@ -15,8 +15,8 @@ use libthreadsafe::*;
 use std::sync::Arc;
 fn main() -> Result<()> {
     let wrapper = Wrapper::new(&std::env::args().nth(1).unwrap())?;
-    let sr = Arc::new(wrapper.create_string_returner()?);
-    let soft = Arc::new(wrapper.create_soft_string_returner()?);
+    let sr = wrapper.create_string_returner()?;
+    let soft = wrapper.create_soft_string_returner()?;
     let strict = Arc::new(wrapper.create_strict_string_returner()?);
     println!("created: {} {} {}", sr.get_string()?, soft.get_string()?, strict.get_string()?);
     let mut handles = vec![];

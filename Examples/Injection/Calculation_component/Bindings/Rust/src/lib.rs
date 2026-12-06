@@ -25,7 +25,7 @@ mod dynlib {
   use super::*;
   use std::ffi::CStr;
   type DynResult<T> = std::result::Result<T, String>;
-  #[link(name = "dl")]
+  #[cfg_attr(any(target_os = "linux", target_os = "android"), link(name = "dl"))]
   extern "C" {
     fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -78,22 +78,27 @@ mod dynlib {
 #[cfg(windows)]
 mod dynlib {
   use super::*;
+  use std::ffi::OsStr;
+  use std::os::windows::ffi::OsStrExt;
   type DynResult<T> = std::result::Result<T, String>;
-  type HMODULE = *mut c_void;
+  type HModule = *mut c_void;
   #[link(name = "kernel32")]
   extern "system" {
-    fn LoadLibraryA(lpLibFileName: *const c_char) -> HMODULE;
-    fn GetProcAddress(hModule: HMODULE, lpProcName: *const c_char) -> *mut c_void;
-    fn FreeLibrary(hModule: HMODULE) -> i32;
+    fn LoadLibraryW(lpLibFileName: *const u16) -> HModule;
+    fn GetProcAddress(hModule: HModule, lpProcName: *const c_char) -> *mut c_void;
+    fn FreeLibrary(hModule: HModule) -> i32;
     fn GetLastError() -> u32;
   }
   pub struct Library {
-    handle: HMODULE,
+    handle: HModule,
   }
   impl Library {
     pub unsafe fn new(path: &str) -> DynResult<Self> {
-      let cpath = CString::new(path).map_err(|_| "library path contains NUL".to_string())?;
-      let handle = LoadLibraryA(cpath.as_ptr());
+      if path.contains('\0') {
+        return Err("library path contains NUL".to_string());
+      }
+      let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+      let handle = LoadLibraryW(wide.as_ptr());
       if handle.is_null() {
         return Err(last_error());
       }
@@ -284,6 +289,7 @@ impl Inner {
   }
 
   /// Wrapper of the imported component Numbers, available after it was injected.
+  #[allow(dead_code)]
   fn imported_numbers(&self) -> Result<numbers::Wrapper> {
     let guard = self.imported_numbers.lock().unwrap_or_else(|e| e.into_inner());
     guard.clone().ok_or_else(|| {
@@ -321,9 +327,13 @@ impl Inner {
   }
 }
 
+mod private {
+  pub trait Sealed {}
+}
+
 /// Implemented by all classes of the library. Allows to narrow an instance to a more specific class
 /// with `Base::is` and `downcast`, which Rust cannot do automatically for returned instances.
-pub trait Class: Sized {
+pub trait Class: private::Sealed + Sized {
   #[doc(hidden)]
   const TYPE_IDS: &'static [u64];
   #[doc(hidden)]
@@ -427,12 +437,12 @@ impl Base {
   /// # Returns
   /// * `class_type_id` - Class type as a 64 bits integer
   pub fn class_type_id(&self) -> Result<u64> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut class_type_id: u64 = 0;
-    let code = unsafe { (inner.api.calculation_base_classtypeid)(handle, &mut class_type_id) };
-    inner.check(handle, code)?;
-    Ok(class_type_id)
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_class_type_id: u64 = 0;
+    let __act_code = unsafe { (__act_inner.api.calculation_base_classtypeid)(__act_handle, &mut __act_out_class_type_id) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(__act_out_class_type_id)
   }
 }
 
@@ -448,6 +458,8 @@ impl fmt::Debug for Base {
     f.debug_struct("Base").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for Base {}
 
 impl Class for Base {
   const TYPE_IDS: &'static [u64] = &[0x3BA5271BAB410E5D, 0xB23F514353D0C606];
@@ -525,10 +537,10 @@ impl Calculator {
   /// # Arguments
   /// * `variable` - The new variable in this calculator
   pub fn enlist_variable(&self, variable: &numbers::Variable) -> Result<()> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let code = unsafe { (inner.api.calculation_calculator_enlistvariable)(handle, variable.handle()) };
-    inner.check(handle, code)?;
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let __act_code = unsafe { (__act_inner.api.calculation_calculator_enlistvariable)(__act_handle, variable.handle()) };
+    __act_inner.check(__act_handle, __act_code)?;
     Ok(())
   }
 
@@ -540,20 +552,20 @@ impl Calculator {
   /// # Returns
   /// * `variable` - The Index-th variable in this calculator
   pub fn get_enlisted_variable(&self, index: u32) -> Result<numbers::Variable> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut variable: Handle = ptr::null_mut();
-    let code = unsafe { (inner.api.calculation_calculator_getenlistedvariable)(handle, index, &mut variable) };
-    inner.check(handle, code)?;
-    Ok(unsafe { numbers::Variable::from_raw(&inner.imported_numbers()?, variable) })
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_variable: Handle = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.calculation_calculator_getenlistedvariable)(__act_handle, index, &mut __act_out_variable) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(unsafe { numbers::Variable::from_raw(&__act_inner.imported_numbers()?, __act_out_variable) })
   }
 
   /// Clears all variables in enlisted in this calculator
   pub fn clear_variables(&self) -> Result<()> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let code = unsafe { (inner.api.calculation_calculator_clearvariables)(handle) };
-    inner.check(handle, code)?;
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let __act_code = unsafe { (__act_inner.api.calculation_calculator_clearvariables)(__act_handle) };
+    __act_inner.check(__act_handle, __act_code)?;
     Ok(())
   }
 
@@ -562,12 +574,12 @@ impl Calculator {
   /// # Returns
   /// * `instance` - Variable that holds the product of all enlisted Variables
   pub fn multiply(&self) -> Result<numbers::Variable> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut instance: Handle = ptr::null_mut();
-    let code = unsafe { (inner.api.calculation_calculator_multiply)(handle, &mut instance) };
-    inner.check(handle, code)?;
-    Ok(unsafe { numbers::Variable::from_raw(&inner.imported_numbers()?, instance) })
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_instance: Handle = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.calculation_calculator_multiply)(__act_handle, &mut __act_out_instance) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(unsafe { numbers::Variable::from_raw(&__act_inner.imported_numbers()?, __act_out_instance) })
   }
 
   /// Sums all enlisted variables
@@ -576,12 +588,12 @@ impl Calculator {
   /// * `instance` - Variable that holds the sum of all enlisted Variables
   #[allow(clippy::should_implement_trait)]
   pub fn add(&self) -> Result<numbers::Variable> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut instance: Handle = ptr::null_mut();
-    let code = unsafe { (inner.api.calculation_calculator_add)(handle, &mut instance) };
-    inner.check(handle, code)?;
-    Ok(unsafe { numbers::Variable::from_raw(&inner.imported_numbers()?, instance) })
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_instance: Handle = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.calculation_calculator_add)(__act_handle, &mut __act_out_instance) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(unsafe { numbers::Variable::from_raw(&__act_inner.imported_numbers()?, __act_out_instance) })
   }
 }
 
@@ -590,6 +602,8 @@ impl fmt::Debug for Calculator {
     f.debug_struct("Calculator").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for Calculator {}
 
 impl Class for Calculator {
   const TYPE_IDS: &'static [u64] = &[0xB23F514353D0C606];
@@ -664,11 +678,11 @@ impl Wrapper {
   /// # Returns
   /// * `instance` - New Calculator instance
   pub fn create_calculator(&self) -> Result<Calculator> {
-    let inner = &self.inner;
-    let mut instance: Handle = ptr::null_mut();
-    let code = unsafe { (inner.api.calculation_createcalculator)(&mut instance) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok(Calculator::from_handle(inner.clone(), instance))
+    let __act_inner = &self.inner;
+    let mut __act_out_instance: Handle = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.calculation_createcalculator)(&mut __act_out_instance) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok(Calculator::from_handle(__act_inner.clone(), __act_out_instance))
   }
 
   /// retrieves the binary version of this library.
@@ -678,13 +692,13 @@ impl Wrapper {
   /// * `minor` - returns the minor version of this library
   /// * `micro` - returns the micro version of this library
   pub fn get_version(&self) -> Result<(u32, u32, u32)> {
-    let inner = &self.inner;
-    let mut major: u32 = 0;
-    let mut minor: u32 = 0;
-    let mut micro: u32 = 0;
-    let code = unsafe { (inner.api.calculation_getversion)(&mut major, &mut minor, &mut micro) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok((major, minor, micro))
+    let __act_inner = &self.inner;
+    let mut __act_out_major: u32 = 0;
+    let mut __act_out_minor: u32 = 0;
+    let mut __act_out_micro: u32 = 0;
+    let __act_code = unsafe { (__act_inner.api.calculation_getversion)(&mut __act_out_major, &mut __act_out_minor, &mut __act_out_micro) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok((__act_out_major, __act_out_minor, __act_out_micro))
   }
 
   /// Returns the last error recorded on this object
@@ -696,27 +710,30 @@ impl Wrapper {
   /// * `error_message` - Message of the last error
   /// * `has_error` - Is there a last error to query
   pub fn get_last_error(&self, instance: &Base) -> Result<(String, bool)> {
-    let inner = &self.inner;
-    let mut needed_error_message: u32 = 0;
-    let mut filled_error_message: u32 = 0;
-    let mut buffer_error_message: Vec<u8> = Vec::new();
-    let mut has_error: bool = false;
-    let code = unsafe { (inner.api.calculation_getlasterror)(instance.handle(), 0, &mut needed_error_message, ptr::null_mut(), &mut has_error) };
-    inner.check(ptr::null_mut(), code)?;
-    buffer_error_message.resize(needed_error_message as usize, 0);
-    let code = unsafe { (inner.api.calculation_getlasterror)(instance.handle(), buffer_error_message.len() as u32, &mut filled_error_message, buffer_error_message.as_mut_ptr() as *mut c_char, &mut has_error) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok((string_from_buffer(&buffer_error_message, filled_error_message), has_error))
+    let __act_inner = &self.inner;
+    let mut __act_needed_error_message: u32 = 0;
+    let mut __act_filled_error_message: u32 = 0;
+    let mut __act_buffer_error_message: Vec<u8> = Vec::new();
+    let mut __act_out_has_error: bool = false;
+    let __act_code = unsafe { (__act_inner.api.calculation_getlasterror)(instance.handle(), 0, &mut __act_needed_error_message, ptr::null_mut(), &mut __act_out_has_error) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    __act_buffer_error_message.resize(__act_needed_error_message as usize, 0);
+    let __act_code = unsafe { (__act_inner.api.calculation_getlasterror)(instance.handle(), __act_buffer_error_message.len() as u32, &mut __act_filled_error_message, __act_buffer_error_message.as_mut_ptr() as *mut c_char, &mut __act_out_has_error) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok((string_from_buffer(&__act_buffer_error_message, __act_filled_error_message), __act_out_has_error))
   }
 
   /// Releases shared ownership of an Instance
   ///
   /// # Arguments
   /// * `instance` - Instance Handle
-  pub fn release_instance(&self, instance: &Base) -> Result<()> {
-    let inner = &self.inner;
-    let code = unsafe { (inner.api.calculation_releaseinstance)(instance.handle()) };
-    inner.check(ptr::null_mut(), code)?;
+  ///
+  /// # Safety
+  /// Decrements the reference count of an instance that is still owned by Rust and will be released again on drop. Only call this if a matching extra reference was previously acquired.
+  pub unsafe fn release_instance(&self, instance: &Base) -> Result<()> {
+    let __act_inner = &self.inner;
+    let __act_code = unsafe { (__act_inner.api.calculation_releaseinstance)(instance.handle()) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     Ok(())
   }
 
@@ -725,9 +742,9 @@ impl Wrapper {
   /// # Arguments
   /// * `instance` - Instance Handle
   pub fn acquire_instance(&self, instance: &Base) -> Result<()> {
-    let inner = &self.inner;
-    let code = unsafe { (inner.api.calculation_acquireinstance)(instance.handle()) };
-    inner.check(ptr::null_mut(), code)?;
+    let __act_inner = &self.inner;
+    let __act_code = unsafe { (__act_inner.api.calculation_acquireinstance)(instance.handle()) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     Ok(())
   }
 
@@ -738,21 +755,20 @@ impl Wrapper {
   /// * `symbol_address_method` - Address of the SymbolAddressMethod of the injected component
   ///
   /// # Safety
-  /// The symbol lookup method must be valid for the imported component, and its library must stay loaded
-  /// for as long as this wrapper is used. Prefer the safe `inject_*` functions.
+  /// The symbol lookup method must be valid for the imported component, and its library must stay loaded for as long as this wrapper is used. Prefer the safe `inject_*` functions.
   pub unsafe fn inject_component(&self, name_space: &str, symbol_address_method: *mut c_void) -> Result<()> {
-    let inner = &self.inner;
-    let c_name_space = CString::new(name_space)
+    let __act_inner = &self.inner;
+    let __act_c_name_space = CString::new(name_space)
       .map_err(|_| Error::new(error_code::INVALIDPARAM, "the string parameter name_space contains a NUL byte"))?;
-    let code = unsafe { (inner.api.calculation_injectcomponent)(c_name_space.as_ptr(), symbol_address_method) };
-    inner.check(ptr::null_mut(), code)?;
+    let __act_code = unsafe { (__act_inner.api.calculation_injectcomponent)(__act_c_name_space.as_ptr(), symbol_address_method) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     match name_space {
       "Numbers" => {
-        let mut slot = inner.imported_numbers.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.is_some() {
+        let mut __act_slot = __act_inner.imported_numbers.lock().unwrap_or_else(|e| e.into_inner());
+        if __act_slot.is_some() {
           return Err(Error::new(error_code::COULDNOTLOADLIBRARY, "the component Numbers has already been injected"));
         }
-        *slot = Some(unsafe { numbers::Wrapper::from_symbol_lookup_method(symbol_address_method) }?);
+        *__act_slot = Some(unsafe { numbers::Wrapper::from_symbol_lookup_method(symbol_address_method) }?);
       }
       _ => return Err(Error::new(error_code::COULDNOTLOADLIBRARY, format!("unknown namespace {}", name_space))),
     }
@@ -764,11 +780,11 @@ impl Wrapper {
   /// # Returns
   /// * `symbol_lookup_method` - Address of the SymbolAddressMethod
   pub fn get_symbol_lookup_method(&self) -> Result<*mut c_void> {
-    let inner = &self.inner;
-    let mut symbol_lookup_method: *mut c_void = ptr::null_mut();
-    let code = unsafe { (inner.api.calculation_getsymbollookupmethod)(&mut symbol_lookup_method) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok(symbol_lookup_method)
+    let __act_inner = &self.inner;
+    let mut __act_out_symbol_lookup_method: *mut c_void = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.calculation_getsymbollookupmethod)(&mut __act_out_symbol_lookup_method) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok(__act_out_symbol_lookup_method)
   }
 
   /// Injects the component Numbers. The wrapper is kept alive for as long as this wrapper is used.

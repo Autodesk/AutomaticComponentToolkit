@@ -98,8 +98,8 @@ writer.set_progress_callback(move |progress, _identifier| {
 
 * Parameters of the function type become closure arguments (strings as `&str`, arrays as slices, enumerations checked, classes as borrowed references). `out` and `return` parameters become the return value of the closure, a tuple if there are several.
 * The closure has to be `Send + 'static`. Several callbacks of one method share state through an `Arc<Mutex<..>>`.
-* The closure is kept until the same callback is set again on the same instance, or until the wrapper is dropped.
-* The library may call the closure from any thread. Calls of one callback are serialised, so the closure must not cause the same callback to be called again while it runs.
+* The closure is kept until the same callback is set again on the same instance, or until the wrapper is dropped. Do not capture the `Wrapper` or class instances in the closure, as that would create a reference cycle keeping the library loaded.
+* The library may call the closure from any thread. Calls of one callback are serialised, so the closure must not cause the same callback to be called again while it runs. Do not replace a callback while the library may concurrently invoke the previously registered one.
 * A panic in the closure aborts the process, because it cannot unwind through the library.
 
 The same method exists with the callbacks of the C ABI as `<name>_raw`. It is `unsafe` and takes the function pointer and the user data. Function types that cannot be mapped (no user data pointer, arrays or structs that the callback has to fill) are only available this way, under their normal name. Callback functions have to be `unsafe extern "C" fn`, must not panic, and anything they are given has to outlive the registration.

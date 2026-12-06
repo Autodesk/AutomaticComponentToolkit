@@ -25,7 +25,7 @@ mod dynlib {
   use super::*;
   use std::ffi::CStr;
   type DynResult<T> = std::result::Result<T, String>;
-  #[link(name = "dl")]
+  #[cfg_attr(any(target_os = "linux", target_os = "android"), link(name = "dl"))]
   extern "C" {
     fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -78,22 +78,27 @@ mod dynlib {
 #[cfg(windows)]
 mod dynlib {
   use super::*;
+  use std::ffi::OsStr;
+  use std::os::windows::ffi::OsStrExt;
   type DynResult<T> = std::result::Result<T, String>;
-  type HMODULE = *mut c_void;
+  type HModule = *mut c_void;
   #[link(name = "kernel32")]
   extern "system" {
-    fn LoadLibraryA(lpLibFileName: *const c_char) -> HMODULE;
-    fn GetProcAddress(hModule: HMODULE, lpProcName: *const c_char) -> *mut c_void;
-    fn FreeLibrary(hModule: HMODULE) -> i32;
+    fn LoadLibraryW(lpLibFileName: *const u16) -> HModule;
+    fn GetProcAddress(hModule: HModule, lpProcName: *const c_char) -> *mut c_void;
+    fn FreeLibrary(hModule: HModule) -> i32;
     fn GetLastError() -> u32;
   }
   pub struct Library {
-    handle: HMODULE,
+    handle: HModule,
   }
   impl Library {
     pub unsafe fn new(path: &str) -> DynResult<Self> {
-      let cpath = CString::new(path).map_err(|_| "library path contains NUL".to_string())?;
-      let handle = LoadLibraryA(cpath.as_ptr());
+      if path.contains('\0') {
+        return Err("library path contains NUL".to_string());
+      }
+      let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+      let handle = LoadLibraryW(wide.as_ptr());
       if handle.is_null() {
         return Err(last_error());
       }
@@ -221,8 +226,9 @@ pub enum TestEnum {
 }
 
 impl TestEnum {
+  #[doc(hidden)]
   #[allow(dead_code)]
-  fn from_raw(value: i32) -> Result<Self> {
+  pub fn from_raw(value: i32) -> Result<Self> {
     match value {
       1 => Ok(TestEnum::Option1),
       20 => Ok(TestEnum::Option20),
@@ -338,9 +344,13 @@ impl Inner {
   }
 }
 
+mod private {
+  pub trait Sealed {}
+}
+
 /// Implemented by all classes of the library. Allows to narrow an instance to a more specific class
 /// with `Base::is` and `downcast`, which Rust cannot do automatically for returned instances.
-pub trait Class: Sized {
+pub trait Class: private::Sealed + Sized {
   #[doc(hidden)]
   const TYPE_IDS: &'static [u64];
   #[doc(hidden)]
@@ -444,12 +454,12 @@ impl Base {
   /// # Returns
   /// * `class_type_id` - Class type as a 64 bits integer
   pub fn class_type_id(&self) -> Result<u64> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut class_type_id: u64 = 0;
-    let code = unsafe { (inner.api.libunittest_base_classtypeid)(handle, &mut class_type_id) };
-    inner.check(handle, code)?;
-    Ok(class_type_id)
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_class_type_id: u64 = 0;
+    let __act_code = unsafe { (__act_inner.api.libunittest_base_classtypeid)(__act_handle, &mut __act_out_class_type_id) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(__act_out_class_type_id)
   }
 }
 
@@ -465,6 +475,8 @@ impl fmt::Debug for Base {
     f.debug_struct("Base").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for Base {}
 
 impl Class for Base {
   const TYPE_IDS: &'static [u64] = &[0x70F323A5414D8639, 0x7F4DF478E28956D1];
@@ -542,12 +554,12 @@ impl TestClass {
   /// # Returns
   /// * `value` - Returns the new value of this number
   pub fn value(&self) -> Result<f64> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut value: f64 = 0.0;
-    let code = unsafe { (inner.api.libunittest_testclass_value)(handle, &mut value) };
-    inner.check(handle, code)?;
-    Ok(value)
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_value: f64 = 0.0;
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_value)(__act_handle, &mut __act_out_value) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok(__act_out_value)
   }
 
   /// Sets the value of the number
@@ -555,10 +567,10 @@ impl TestClass {
   /// # Arguments
   /// * `value` - The new value of this number
   pub fn set_value(&self, value: f64) -> Result<()> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let code = unsafe { (inner.api.libunittest_testclass_setvalue)(handle, value) };
-    inner.check(handle, code)?;
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_setvalue)(__act_handle, value) };
+    __act_inner.check(__act_handle, __act_code)?;
     Ok(())
   }
 
@@ -567,10 +579,10 @@ impl TestClass {
   /// # Arguments
   /// * `value` - The new value of this number
   pub fn set_value_int(&self, value: i64) -> Result<()> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let code = unsafe { (inner.api.libunittest_testclass_setvalueint)(handle, value) };
-    inner.check(handle, code)?;
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_setvalueint)(__act_handle, value) };
+    __act_inner.check(__act_handle, __act_code)?;
     Ok(())
   }
 
@@ -579,12 +591,12 @@ impl TestClass {
   /// # Arguments
   /// * `value` - The new value of this number
   pub fn set_value_string(&self, value: &str) -> Result<()> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let c_value = CString::new(value)
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let __act_c_value = CString::new(value)
       .map_err(|_| Error::new(error_code::INVALIDPARAM, "the string parameter value contains a NUL byte"))?;
-    let code = unsafe { (inner.api.libunittest_testclass_setvaluestring)(handle, c_value.as_ptr()) };
-    inner.check(handle, code)?;
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_setvaluestring)(__act_handle, __act_c_value.as_ptr()) };
+    __act_inner.check(__act_handle, __act_code)?;
     Ok(())
   }
 
@@ -602,15 +614,15 @@ impl TestClass {
   /// * `out_value3` - returns param3
   /// * `out_value4` - returns param4
   pub fn unit_test1(&self, value1: u8, value2: u16, value3: u32, value4: u64) -> Result<(u8, u16, u32, u64)> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut out_value1: u8 = 0;
-    let mut out_value2: u16 = 0;
-    let mut out_value3: u32 = 0;
-    let mut out_value4: u64 = 0;
-    let code = unsafe { (inner.api.libunittest_testclass_unittest1)(handle, value1, value2, value3, value4, &mut out_value1, &mut out_value2, &mut out_value3, &mut out_value4) };
-    inner.check(handle, code)?;
-    Ok((out_value1, out_value2, out_value3, out_value4))
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_out_value1: u8 = 0;
+    let mut __act_out_out_value2: u16 = 0;
+    let mut __act_out_out_value3: u32 = 0;
+    let mut __act_out_out_value4: u64 = 0;
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_unittest1)(__act_handle, value1, value2, value3, value4, &mut __act_out_out_value1, &mut __act_out_out_value2, &mut __act_out_out_value3, &mut __act_out_out_value4) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok((__act_out_out_value1, __act_out_out_value2, __act_out_out_value3, __act_out_out_value4))
   }
 
   /// Passes basic types and outputs them again
@@ -627,15 +639,15 @@ impl TestClass {
   /// * `out_value3` - returns param3
   /// * `out_value4` - returns param4
   pub fn unit_test2(&self, value1: i8, value2: i16, value3: i32, value4: i64) -> Result<(i8, i16, i32, i64)> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut out_value1: i8 = 0;
-    let mut out_value2: i16 = 0;
-    let mut out_value3: i32 = 0;
-    let mut out_value4: i64 = 0;
-    let code = unsafe { (inner.api.libunittest_testclass_unittest2)(handle, value1, value2, value3, value4, &mut out_value1, &mut out_value2, &mut out_value3, &mut out_value4) };
-    inner.check(handle, code)?;
-    Ok((out_value1, out_value2, out_value3, out_value4))
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_out_value1: i8 = 0;
+    let mut __act_out_out_value2: i16 = 0;
+    let mut __act_out_out_value3: i32 = 0;
+    let mut __act_out_out_value4: i64 = 0;
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_unittest2)(__act_handle, value1, value2, value3, value4, &mut __act_out_out_value1, &mut __act_out_out_value2, &mut __act_out_out_value3, &mut __act_out_out_value4) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok((__act_out_out_value1, __act_out_out_value2, __act_out_out_value3, __act_out_out_value4))
   }
 
   /// Passes basic types and outputs them again
@@ -652,15 +664,15 @@ impl TestClass {
   /// * `out_value3` - returns param3
   /// * `out_value4` - returns param4
   pub fn unit_test3(&self, value1: bool, value2: f32, value3: f64, value4: TestEnum) -> Result<(bool, f32, f64, TestEnum)> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let mut out_value1: bool = false;
-    let mut out_value2: f32 = 0.0;
-    let mut out_value3: f64 = 0.0;
-    let mut out_value4: i32 = 0;
-    let code = unsafe { (inner.api.libunittest_testclass_unittest3)(handle, value1, value2, value3, value4 as i32, &mut out_value1, &mut out_value2, &mut out_value3, &mut out_value4) };
-    inner.check(handle, code)?;
-    Ok((out_value1, out_value2, out_value3, TestEnum::from_raw(out_value4)?))
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let mut __act_out_out_value1: bool = false;
+    let mut __act_out_out_value2: f32 = 0.0;
+    let mut __act_out_out_value3: f64 = 0.0;
+    let mut __act_out_out_value4: i32 = 0;
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_unittest3)(__act_handle, value1, value2, value3, value4 as i32, &mut __act_out_out_value1, &mut __act_out_out_value2, &mut __act_out_out_value3, &mut __act_out_out_value4) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok((__act_out_out_value1, __act_out_out_value2, __act_out_out_value3, TestEnum::from_raw(__act_out_out_value4)?))
   }
 
   /// Passes a string and outputs it again
@@ -672,23 +684,23 @@ impl TestClass {
   /// * `out_value` - returns param
   /// * `return_value` - returns param
   pub fn unit_test4(&self, value: &str) -> Result<(String, String)> {
-    let inner = self.inner_arc();
-    let handle = self.handle();
-    let c_value = CString::new(value)
+    let __act_inner = self.inner_arc();
+    let __act_handle = self.handle();
+    let __act_c_value = CString::new(value)
       .map_err(|_| Error::new(error_code::INVALIDPARAM, "the string parameter value contains a NUL byte"))?;
-    let mut needed_out_value: u32 = 0;
-    let mut filled_out_value: u32 = 0;
-    let mut buffer_out_value: Vec<u8> = Vec::new();
-    let mut needed_return_value: u32 = 0;
-    let mut filled_return_value: u32 = 0;
-    let mut buffer_return_value: Vec<u8> = Vec::new();
-    let code = unsafe { (inner.api.libunittest_testclass_unittest4)(handle, c_value.as_ptr(), 0, &mut needed_out_value, ptr::null_mut(), 0, &mut needed_return_value, ptr::null_mut()) };
-    inner.check(handle, code)?;
-    buffer_out_value.resize(needed_out_value as usize, 0);
-    buffer_return_value.resize(needed_return_value as usize, 0);
-    let code = unsafe { (inner.api.libunittest_testclass_unittest4)(handle, c_value.as_ptr(), buffer_out_value.len() as u32, &mut filled_out_value, buffer_out_value.as_mut_ptr() as *mut c_char, buffer_return_value.len() as u32, &mut filled_return_value, buffer_return_value.as_mut_ptr() as *mut c_char) };
-    inner.check(handle, code)?;
-    Ok((string_from_buffer(&buffer_out_value, filled_out_value), string_from_buffer(&buffer_return_value, filled_return_value)))
+    let mut __act_needed_out_value: u32 = 0;
+    let mut __act_filled_out_value: u32 = 0;
+    let mut __act_buffer_out_value: Vec<u8> = Vec::new();
+    let mut __act_needed_return_value: u32 = 0;
+    let mut __act_filled_return_value: u32 = 0;
+    let mut __act_buffer_return_value: Vec<u8> = Vec::new();
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_unittest4)(__act_handle, __act_c_value.as_ptr(), 0, &mut __act_needed_out_value, ptr::null_mut(), 0, &mut __act_needed_return_value, ptr::null_mut()) };
+    __act_inner.check(__act_handle, __act_code)?;
+    __act_buffer_out_value.resize(__act_needed_out_value as usize, 0);
+    __act_buffer_return_value.resize(__act_needed_return_value as usize, 0);
+    let __act_code = unsafe { (__act_inner.api.libunittest_testclass_unittest4)(__act_handle, __act_c_value.as_ptr(), __act_buffer_out_value.len() as u32, &mut __act_filled_out_value, __act_buffer_out_value.as_mut_ptr() as *mut c_char, __act_buffer_return_value.len() as u32, &mut __act_filled_return_value, __act_buffer_return_value.as_mut_ptr() as *mut c_char) };
+    __act_inner.check(__act_handle, __act_code)?;
+    Ok((string_from_buffer(&__act_buffer_out_value, __act_filled_out_value), string_from_buffer(&__act_buffer_return_value, __act_filled_return_value)))
   }
 }
 
@@ -697,6 +709,8 @@ impl fmt::Debug for TestClass {
     f.debug_struct("TestClass").field("handle", &self.handle()).finish()
   }
 }
+
+impl private::Sealed for TestClass {}
 
 impl Class for TestClass {
   const TYPE_IDS: &'static [u64] = &[0x7F4DF478E28956D1];
@@ -773,13 +787,13 @@ impl Wrapper {
   /// * `minor` - returns the minor version of this library
   /// * `micro` - returns the micro version of this library
   pub fn get_version(&self) -> Result<(u32, u32, u32)> {
-    let inner = &self.inner;
-    let mut major: u32 = 0;
-    let mut minor: u32 = 0;
-    let mut micro: u32 = 0;
-    let code = unsafe { (inner.api.libunittest_getversion)(&mut major, &mut minor, &mut micro) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok((major, minor, micro))
+    let __act_inner = &self.inner;
+    let mut __act_out_major: u32 = 0;
+    let mut __act_out_minor: u32 = 0;
+    let mut __act_out_micro: u32 = 0;
+    let __act_code = unsafe { (__act_inner.api.libunittest_getversion)(&mut __act_out_major, &mut __act_out_minor, &mut __act_out_micro) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok((__act_out_major, __act_out_minor, __act_out_micro))
   }
 
   /// Returns the last error recorded on this object
@@ -791,27 +805,30 @@ impl Wrapper {
   /// * `error_message` - Message of the last error
   /// * `has_error` - Is there a last error to query
   pub fn get_last_error(&self, instance: &Base) -> Result<(String, bool)> {
-    let inner = &self.inner;
-    let mut needed_error_message: u32 = 0;
-    let mut filled_error_message: u32 = 0;
-    let mut buffer_error_message: Vec<u8> = Vec::new();
-    let mut has_error: bool = false;
-    let code = unsafe { (inner.api.libunittest_getlasterror)(instance.handle(), 0, &mut needed_error_message, ptr::null_mut(), &mut has_error) };
-    inner.check(ptr::null_mut(), code)?;
-    buffer_error_message.resize(needed_error_message as usize, 0);
-    let code = unsafe { (inner.api.libunittest_getlasterror)(instance.handle(), buffer_error_message.len() as u32, &mut filled_error_message, buffer_error_message.as_mut_ptr() as *mut c_char, &mut has_error) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok((string_from_buffer(&buffer_error_message, filled_error_message), has_error))
+    let __act_inner = &self.inner;
+    let mut __act_needed_error_message: u32 = 0;
+    let mut __act_filled_error_message: u32 = 0;
+    let mut __act_buffer_error_message: Vec<u8> = Vec::new();
+    let mut __act_out_has_error: bool = false;
+    let __act_code = unsafe { (__act_inner.api.libunittest_getlasterror)(instance.handle(), 0, &mut __act_needed_error_message, ptr::null_mut(), &mut __act_out_has_error) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    __act_buffer_error_message.resize(__act_needed_error_message as usize, 0);
+    let __act_code = unsafe { (__act_inner.api.libunittest_getlasterror)(instance.handle(), __act_buffer_error_message.len() as u32, &mut __act_filled_error_message, __act_buffer_error_message.as_mut_ptr() as *mut c_char, &mut __act_out_has_error) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok((string_from_buffer(&__act_buffer_error_message, __act_filled_error_message), __act_out_has_error))
   }
 
   /// Releases shared ownership of an Instance
   ///
   /// # Arguments
   /// * `instance` - Instance Handle
-  pub fn release_instance(&self, instance: &Base) -> Result<()> {
-    let inner = &self.inner;
-    let code = unsafe { (inner.api.libunittest_releaseinstance)(instance.handle()) };
-    inner.check(ptr::null_mut(), code)?;
+  ///
+  /// # Safety
+  /// Decrements the reference count of an instance that is still owned by Rust and will be released again on drop. Only call this if a matching extra reference was previously acquired.
+  pub unsafe fn release_instance(&self, instance: &Base) -> Result<()> {
+    let __act_inner = &self.inner;
+    let __act_code = unsafe { (__act_inner.api.libunittest_releaseinstance)(instance.handle()) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     Ok(())
   }
 
@@ -820,9 +837,9 @@ impl Wrapper {
   /// # Arguments
   /// * `instance` - Instance Handle
   pub fn acquire_instance(&self, instance: &Base) -> Result<()> {
-    let inner = &self.inner;
-    let code = unsafe { (inner.api.libunittest_acquireinstance)(instance.handle()) };
-    inner.check(ptr::null_mut(), code)?;
+    let __act_inner = &self.inner;
+    let __act_code = unsafe { (__act_inner.api.libunittest_acquireinstance)(instance.handle()) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     Ok(())
   }
 
@@ -836,11 +853,11 @@ impl Wrapper {
   /// The library passes symbol_address_method on to callbacks or uses it as is: callback functions must follow the C ABI,
   /// must not panic, and pointers must stay valid for as long as the library may use them.
   pub unsafe fn inject_component(&self, name_space: &str, symbol_address_method: *mut c_void) -> Result<()> {
-    let inner = &self.inner;
-    let c_name_space = CString::new(name_space)
+    let __act_inner = &self.inner;
+    let __act_c_name_space = CString::new(name_space)
       .map_err(|_| Error::new(error_code::INVALIDPARAM, "the string parameter name_space contains a NUL byte"))?;
-    let code = unsafe { (inner.api.libunittest_injectcomponent)(c_name_space.as_ptr(), symbol_address_method) };
-    inner.check(ptr::null_mut(), code)?;
+    let __act_code = unsafe { (__act_inner.api.libunittest_injectcomponent)(__act_c_name_space.as_ptr(), symbol_address_method) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
     Ok(())
   }
 
@@ -849,11 +866,11 @@ impl Wrapper {
   /// # Returns
   /// * `symbol_lookup_method` - Address of the SymbolAddressMethod
   pub fn get_symbol_lookup_method(&self) -> Result<*mut c_void> {
-    let inner = &self.inner;
-    let mut symbol_lookup_method: *mut c_void = ptr::null_mut();
-    let code = unsafe { (inner.api.libunittest_getsymbollookupmethod)(&mut symbol_lookup_method) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok(symbol_lookup_method)
+    let __act_inner = &self.inner;
+    let mut __act_out_symbol_lookup_method: *mut c_void = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.libunittest_getsymbollookupmethod)(&mut __act_out_symbol_lookup_method) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok(__act_out_symbol_lookup_method)
   }
 
   /// Create a new TestClass instance
@@ -861,10 +878,10 @@ impl Wrapper {
   /// # Returns
   /// * `instance` - New TestClass instance
   pub fn create_test_classs(&self) -> Result<TestClass> {
-    let inner = &self.inner;
-    let mut instance: Handle = ptr::null_mut();
-    let code = unsafe { (inner.api.libunittest_createtestclasss)(&mut instance) };
-    inner.check(ptr::null_mut(), code)?;
-    Ok(TestClass::from_handle(inner.clone(), instance))
+    let __act_inner = &self.inner;
+    let mut __act_out_instance: Handle = ptr::null_mut();
+    let __act_code = unsafe { (__act_inner.api.libunittest_createtestclasss)(&mut __act_out_instance) };
+    __act_inner.check(ptr::null_mut(), __act_code)?;
+    Ok(TestClass::from_handle(__act_inner.clone(), __act_out_instance))
   }
 }

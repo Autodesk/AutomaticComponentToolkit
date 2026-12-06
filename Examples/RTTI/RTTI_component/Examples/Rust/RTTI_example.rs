@@ -40,7 +40,7 @@ fn main() {
         assert_eq!(animal.is::<Mammal>(), kind == "Giraffe" || kind == "Tiger");
         assert_eq!(animal.is::<Reptile>(), kind == "Snake" || kind == "Turtle");
         println!("Animal name: {} ({})", name, kind);
-        if kind == "Tiger" { animal.downcast::<Tiger>().ok().expect("tiger").roar().unwrap(); }
+        if kind == "Tiger" { animal.downcast::<Tiger>().expect("tiger").roar().unwrap(); }
     }
     assert!(iter.get_next_animal().unwrap().is_none());
     println!("No more Animals\nDone!");

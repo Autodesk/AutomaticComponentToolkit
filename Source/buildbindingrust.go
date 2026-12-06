@@ -47,6 +47,7 @@ import (
 	"log"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -177,14 +178,12 @@ func BuildBindingRustDynamic(component ComponentDefinition, outputFolder string,
 	}
 
 	cargoFile := path.Join(outputFolder, "Cargo.toml")
-	if forceRecreation || !FileExists(cargoFile) {
-		log.Printf("Creating \"%s\"", cargoFile)
-		cargofile, err := CreateLanguageFile(cargoFile, indentString)
-		if err != nil {
-			return err
-		}
-		buildRustCargo(component, cargofile)
+	log.Printf("Creating \"%s\"", cargoFile)
+	cargofile, err := CreateLanguageFile(cargoFile, indentString)
+	if err != nil {
+		return err
 	}
+	buildRustCargo(component, cargofile)
 
 	if len(outputFolderExample) > 0 {
 		crateName := strings.ToLower(component.NameSpace)
@@ -230,7 +229,7 @@ func buildRustCargo(component ComponentDefinition, w LanguageWriter) {
 	rl(w, "edition = \"2021\"")
 	// older compilers build the crate too, but warn about nested unsafe blocks
 	rl(w, "rust-version = \"1.65\"")
-	rl(w, fmt.Sprintf("description = \"Rust bindings of %s\"", strings.ReplaceAll(component.LibraryName, "\"", "'")))
+	rl(w, fmt.Sprintf("description = %s", strconv.Quote("Rust bindings of "+component.LibraryName)))
 	if len(component.ImportComponents) > 0 {
 		rl(w, "")
 		rl(w, "[dependencies]")
@@ -298,25 +297,27 @@ func buildRustExample(component ComponentDefinition, w LanguageWriter, crateName
 			rl(w, "  }")
 		}
 		rl(w, "  println!(\"{}\", version);")
-		// load and inject the imported components
-		for i, namespace := range rustImportedNamespaces(component) {
-			lower := strings.ToLower(namespace)
-			rl(w, "")
-			rl(w, fmt.Sprintf("  let %s = %s::Wrapper::new(&args[%d]).unwrap_or_else(|e| {", lower, lower, 2+i))
-			rl(w, "    eprintln!(\"{}\", e);")
-			rl(w, "    process::exit(1);")
-			rl(w, "  });")
-			if imported, ok := component.ImportedComponentDefinitions[namespace]; ok && len(imported.Global.VersionMethod) > 0 {
-				rl(w, fmt.Sprintf("  let (major, minor, micro) = %s.%s().expect(\"could not query the version\");", lower, rustSnakeCase(imported.Global.VersionMethod)))
-				rl(w, fmt.Sprintf("  println!(\"%s.version = {}.{}.{}\", major, minor, micro);", imported.BaseName))
-			}
-			if imported, ok := component.ImportedComponentDefinitions[namespace]; ok && len(imported.Global.SymbolLookupMethod) > 0 && len(component.Global.InjectionMethod) > 0 {
-				rl(w, fmt.Sprintf("  wrapper.inject_%s(&%s).expect(\"could not inject the component\");", lower, lower))
-			}
-		}
 	} else {
-		rl(w, "  let _ = wrapper;")
+		if len(component.ImportComponents) == 0 {
+			rl(w, "  let _ = wrapper;")
+		}
 		rl(w, fmt.Sprintf("  println!(\"%s library loaded\");", component.BaseName))
+	}
+	// load and inject the imported components
+	for i, namespace := range rustImportedNamespaces(component) {
+		lower := strings.ToLower(namespace)
+		rl(w, "")
+		rl(w, fmt.Sprintf("  let %s = %s::Wrapper::new(&args[%d]).unwrap_or_else(|e| {", lower, lower, 2+i))
+		rl(w, "    eprintln!(\"{}\", e);")
+		rl(w, "    process::exit(1);")
+		rl(w, "  });")
+		if imported, ok := component.ImportedComponentDefinitions[namespace]; ok && len(imported.Global.VersionMethod) > 0 {
+			rl(w, fmt.Sprintf("  let (major, minor, micro) = %s.%s().expect(\"could not query the version\");", lower, rustSnakeCase(imported.Global.VersionMethod)))
+			rl(w, fmt.Sprintf("  println!(\"%s.version = {}.{}.{}\", major, minor, micro);", imported.BaseName))
+		}
+		if imported, ok := component.ImportedComponentDefinitions[namespace]; ok && len(imported.Global.SymbolLookupMethod) > 0 && len(component.Global.InjectionMethod) > 0 {
+			rl(w, fmt.Sprintf("  wrapper.inject_%s(&%s).expect(\"could not inject the component\");", lower, lower))
+		}
 	}
 	rl(w, "}")
 	return nil
@@ -334,7 +335,7 @@ mod dynlib {
   use super::*;
   use std::ffi::CStr;
   type DynResult<T> = std::result::Result<T, String>;
-  #[link(name = "dl")]
+  #[cfg_attr(any(target_os = "linux", target_os = "android"), link(name = "dl"))]
   extern "C" {
     fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -387,22 +388,27 @@ mod dynlib {
 #[cfg(windows)]
 mod dynlib {
   use super::*;
+  use std::ffi::OsStr;
+  use std::os::windows::ffi::OsStrExt;
   type DynResult<T> = std::result::Result<T, String>;
-  type HMODULE = *mut c_void;
+  type HModule = *mut c_void;
   #[link(name = "kernel32")]
   extern "system" {
-    fn LoadLibraryA(lpLibFileName: *const c_char) -> HMODULE;
-    fn GetProcAddress(hModule: HMODULE, lpProcName: *const c_char) -> *mut c_void;
-    fn FreeLibrary(hModule: HMODULE) -> i32;
+    fn LoadLibraryW(lpLibFileName: *const u16) -> HModule;
+    fn GetProcAddress(hModule: HModule, lpProcName: *const c_char) -> *mut c_void;
+    fn FreeLibrary(hModule: HModule) -> i32;
     fn GetLastError() -> u32;
   }
   pub struct Library {
-    handle: HMODULE,
+    handle: HModule,
   }
   impl Library {
     pub unsafe fn new(path: &str) -> DynResult<Self> {
-      let cpath = CString::new(path).map_err(|_| "library path contains NUL".to_string())?;
-      let handle = LoadLibraryA(cpath.as_ptr());
+      if path.contains('\0') {
+        return Err("library path contains NUL".to_string());
+      }
+      let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+      let handle = LoadLibraryW(wide.as_ptr());
       if handle.is_null() {
         return Err(last_error());
       }
@@ -571,12 +577,16 @@ func rustTypeFromCParamType(cType string, component ComponentDefinition) string 
 		base = "i32"
 	case strings.HasPrefix(t, "s"+nameSpace):
 		base = rustTypeName(strings.TrimPrefix(t, "s"+nameSpace))
-	case strings.HasPrefix(t, nameSpace+"_") || rustIsImportedHandle(t, component):
+	case strings.HasPrefix(t, nameSpace+"_"):
 		base = "Handle"
 	case strings.HasPrefix(t, nameSpace):
 		base = rustTypeName(strings.TrimPrefix(t, nameSpace))
 	default:
-		base = t
+		if mapped, ok := rustImportedCType(t, component); ok {
+			base = mapped
+		} else {
+			base = t
+		}
 	}
 
 	if isPtr {
@@ -588,14 +598,22 @@ func rustTypeFromCParamType(cType string, component ComponentDefinition) string 
 	return base
 }
 
-// rustIsImportedHandle tells whether a C type is the handle type of a class of an imported component.
-func rustIsImportedHandle(cType string, component ComponentDefinition) bool {
+// rustImportedCType maps a C ABI type belonging to an imported component (enum, struct, handle, or callback).
+func rustImportedCType(cType string, component ComponentDefinition) (string, bool) {
 	for _, namespace := range rustImportedNamespaces(component) {
-		if strings.HasPrefix(cType, namespace+"_") {
-			return true
+		lower := strings.ToLower(namespace)
+		switch {
+		case strings.HasPrefix(cType, "e"+namespace):
+			return "i32", true
+		case strings.HasPrefix(cType, "s"+namespace):
+			return lower + "::" + strings.TrimPrefix(cType, "s"+namespace), true
+		case strings.HasPrefix(cType, namespace+"_"):
+			return "Handle", true
+		case strings.HasPrefix(cType, namespace):
+			return lower + "::" + strings.TrimPrefix(cType, namespace), true
 		}
 	}
-	return false
+	return "", false
 }
 
 func rustCParamTypes(method ComponentDefinitionMethod, component ComponentDefinition, className string) ([]string, error) {
@@ -643,9 +661,13 @@ func buildRustBinding(component ComponentDefinition, w LanguageWriter) error {
 		return err
 	}
 	if rustHasClassTypeId(component) {
+		rl(w, "mod private {")
+		rl(w, "  pub trait Sealed {}")
+		rl(w, "}")
+		rl(w, "")
 		rl(w, "/// Implemented by all classes of the library. Allows to narrow an instance to a more specific class")
 		rl(w, fmt.Sprintf("/// with `%s::is` and `downcast`, which Rust cannot do automatically for returned instances.", rustTypeName(component.Global.BaseClassName)))
-		rl(w, "pub trait Class: Sized {")
+		rl(w, "pub trait Class: private::Sealed + Sized {")
 		rl(w, "  #[doc(hidden)]")
 		rl(w, "  const TYPE_IDS: &'static [u64];")
 		rl(w, "  #[doc(hidden)]")
@@ -691,7 +713,12 @@ func buildRustErrors(component ComponentDefinition, w LanguageWriter) {
 	rl(w, "  pub fn name(&self) -> &'static str {")
 	rl(w, "    match self.code {")
 	rl(w, "      error_code::SUCCESS => \"SUCCESS\",")
+	seenName := map[int]bool{0: true}
 	for _, e := range component.Errors.Errors {
+		if seenName[e.Code] {
+			continue
+		}
+		seenName[e.Code] = true
 		rl(w, fmt.Sprintf("      error_code::%s => \"%s\",", e.Name, e.Name))
 	}
 	rl(w, "      _ => \"UNKNOWN\",")
@@ -702,8 +729,13 @@ func buildRustErrors(component ComponentDefinition, w LanguageWriter) {
 	rl(w, "  pub fn description(&self) -> &'static str {")
 	rl(w, "    match self.code {")
 	rl(w, "      error_code::SUCCESS => \"success\",")
+	seenDesc := map[int]bool{0: true}
 	for _, e := range component.Errors.Errors {
-		rl(w, fmt.Sprintf("      error_code::%s => \"%s\",", e.Name, strings.ReplaceAll(rustDoc(e.Description), "\"", "'")))
+		if seenDesc[e.Code] {
+			continue
+		}
+		seenDesc[e.Code] = true
+		rl(w, fmt.Sprintf("      error_code::%s => %s,", e.Name, strconv.Quote(rustDoc(e.Description))))
 	}
 	rl(w, "      _ => \"unknown error\",")
 	rl(w, "    }")
@@ -753,8 +785,9 @@ func buildRustEnums(component ComponentDefinition, w LanguageWriter) {
 		rl(w, "}")
 		rl(w, "")
 		rl(w, fmt.Sprintf("impl %s {", name))
+		rl(w, "  #[doc(hidden)]")
 		rl(w, "  #[allow(dead_code)]")
-		rl(w, "  fn from_raw(value: i32) -> Result<Self> {")
+		rl(w, "  pub fn from_raw(value: i32) -> Result<Self> {")
 		rl(w, "    match value {")
 		seen := map[int]bool{}
 		for _, option := range enum.Options {
@@ -772,9 +805,15 @@ func buildRustEnums(component ComponentDefinition, w LanguageWriter) {
 	}
 }
 
-// rustStructLayout returns the size of a struct with the packed layout of the C ABI, its alignment and whether the
-// natural layout of C yields the same layout (i.e. whether no padding would be inserted).
-func rustStructLayout(component ComponentDefinition, name string) (uint64, uint64, bool) {
+// rustStructLayout returns the fixed-byte size, pointer count, alignment, and whether the natural layout of C
+// yields the same layout as the packed C ABI (i.e. whether no padding would be inserted).
+func rustStructLayout(component ComponentDefinition, name string) (uint64, uint64, uint64, bool) {
+	if ns, structName, ok := rustImportedClass(name); ok {
+		if imported, exists := component.ImportedComponentDefinitions[ns]; exists {
+			return rustStructLayout(imported, structName)
+		}
+		return 0, 0, 1, false
+	}
 	var structure *ComponentDefinitionStruct
 	for i := range component.Structs {
 		if component.Structs[i].Name == name {
@@ -782,12 +821,12 @@ func rustStructLayout(component ComponentDefinition, name string) (uint64, uint6
 		}
 	}
 	if structure == nil {
-		return 0, 1, false
+		return 0, 0, 1, false
 	}
-	var offset, maxAlign uint64 = 0, 1
+	var fixedBytes, ptrCount, maxAlign uint64 = 0, 0, 1
 	natural := true
 	for _, m := range structure.Members {
-		var size, align uint64
+		var size, ptrs, align uint64
 		switch m.Type {
 		case "uint8", "int8", "bool":
 			size, align = 1, 1
@@ -799,14 +838,14 @@ func rustStructLayout(component ComponentDefinition, name string) (uint64, uint6
 			size, align = 8, 8
 		case "struct":
 			var nested bool
-			size, align, nested = rustStructLayout(component, m.Class)
+			size, ptrs, align, nested = rustStructLayout(component, m.Class)
 			if !nested {
 				align = 1
 				natural = false
 			}
 		default:
 			// pointers depend on the platform
-			size, align = 8, 8
+			ptrs, align = 1, 8
 			natural = false
 		}
 		count := uint64(1)
@@ -816,25 +855,26 @@ func rustStructLayout(component ComponentDefinition, name string) (uint64, uint6
 		if m.Columns > 0 {
 			count *= uint64(m.Columns)
 		}
-		if offset%align != 0 {
+		if ptrCount > 0 || fixedBytes%align != 0 {
 			natural = false
 		}
-		offset += size * count
+		fixedBytes += size * count
+		ptrCount += ptrs * count
 		if align > maxAlign {
 			maxAlign = align
 		}
 	}
-	if offset%maxAlign != 0 {
+	if ptrCount > 0 || fixedBytes%maxAlign != 0 {
 		natural = false
 	}
-	return offset, maxAlign, natural
+	return fixedBytes, ptrCount, maxAlign, natural
 }
 
 func buildRustStructs(component ComponentDefinition, w LanguageWriter) error {
 	for _, s := range component.Structs {
 		// the C ABI of ACT components packs structs without padding (#pragma pack(1)). Where the natural layout of
 		// C has no padding either, a plain repr(C) struct is used, which allows to borrow its fields.
-		size, _, natural := rustStructLayout(component, s.Name)
+		fixedBytes, ptrCount, _, natural := rustStructLayout(component, s.Name)
 		if natural {
 			rl(w, "#[repr(C)]")
 		} else {
@@ -851,8 +891,20 @@ func buildRustStructs(component ComponentDefinition, w LanguageWriter) error {
 		}
 		rl(w, "}")
 		rl(w, "")
-		rl(w, fmt.Sprintf("// the size has to match the packed layout of the C ABI"))
-		rl(w, fmt.Sprintf("const _: () = assert!(std::mem::size_of::<%s>() == %d);", rustTypeName(s.Name), size))
+		rl(w, "// the size has to match the packed layout of the C ABI")
+		sizeExpr := fmt.Sprintf("%d", fixedBytes)
+		if ptrCount > 0 {
+			ptrExpr := "std::mem::size_of::<*mut c_void>()"
+			if ptrCount > 1 {
+				ptrExpr = fmt.Sprintf("%d * %s", ptrCount, ptrExpr)
+			}
+			if fixedBytes == 0 {
+				sizeExpr = ptrExpr
+			} else {
+				sizeExpr = fmt.Sprintf("%d + %s", fixedBytes, ptrExpr)
+			}
+		}
+		rl(w, fmt.Sprintf("const _: () = assert!(std::mem::size_of::<%s>() == %s);", rustTypeName(s.Name), sizeExpr))
 		rl(w, "")
 		if rustStructNeedsRaw(component, s.Name) {
 			if err := buildRustRawStruct(component, s, natural, w); err != nil {
@@ -867,6 +919,12 @@ func buildRustStructs(component ComponentDefinition, w LanguageWriter) error {
 // may write any integer into an enumeration member, which is not a valid value of a Rust enum. Such structs are
 // received into a twin with integer members, whose values are checked on conversion.
 func rustStructNeedsRaw(component ComponentDefinition, name string) bool {
+	if ns, structName, ok := rustImportedClass(name); ok {
+		if imported, exists := component.ImportedComponentDefinitions[ns]; exists {
+			return rustStructNeedsRaw(imported, structName)
+		}
+		return false
+	}
 	for _, s := range component.Structs {
 		if s.Name != name {
 			continue
@@ -881,6 +939,9 @@ func rustStructNeedsRaw(component ComponentDefinition, name string) bool {
 }
 
 func rustRawStructName(name string) string {
+	if namespace, structName, ok := rustImportedClass(name); ok {
+		return strings.ToLower(namespace) + "::Raw" + structName
+	}
 	return "Raw" + rustTypeName(name)
 }
 
@@ -906,12 +967,12 @@ func rustCheckedExpr(component ComponentDefinition, m ComponentDefinitionMember,
 		if rows == 1 {
 			return convert(v)
 		}
-		return fmt.Sprintf("{ let row = %s; let mut out = Vec::with_capacity(%d); for item in row { out.push(%s); } out.try_into().map_err(|_| Error::new(INVALID_CAST, \"array size\"))? }", v, rows, convert("item"))
+		return fmt.Sprintf("{ let row = %s; let mut out = Vec::with_capacity(%d); for item in row { out.push(%s); } out.try_into().map_err(|_| Error::new(__act_invalid_cast, \"array size\"))? }", v, rows, convert("item"))
 	}
 	if cols == 1 {
 		return rowsOf(value)
 	}
-	return fmt.Sprintf("{ let columns = %s; let mut out = Vec::with_capacity(%d); for column in columns { out.push(%s); } out.try_into().map_err(|_| Error::new(INVALID_CAST, \"array size\"))? }", value, cols, rowsOf("column"))
+	return fmt.Sprintf("{ let columns = %s; let mut out = Vec::with_capacity(%d); for column in columns { out.push(%s); } out.try_into().map_err(|_| Error::new(__act_invalid_cast, \"array size\"))? }", value, cols, rowsOf("column"))
 }
 
 func buildRustRawStruct(component ComponentDefinition, s ComponentDefinitionStruct, natural bool, w LanguageWriter) error {
@@ -939,7 +1000,11 @@ func buildRustRawStruct(component ComponentDefinition, s ComponentDefinitionStru
 			}
 			memberType = t
 		case m.Type == "struct" && rustStructNeedsRaw(component, m.Class):
-			member.Class = "Raw" + m.Class
+			if ns, sn, ok := rustImportedClass(m.Class); ok {
+				member.Class = ns + ":Raw" + sn
+			} else {
+				member.Class = "Raw" + m.Class
+			}
 			t, err := rustStructMemberType(member)
 			if err != nil {
 				return err
@@ -957,8 +1022,9 @@ func buildRustRawStruct(component ComponentDefinition, s ComponentDefinitionStru
 	rl(w, "}")
 	rl(w, "")
 	rl(w, fmt.Sprintf("impl %s {", raw))
+	rl(w, "  #[doc(hidden)]")
 	rl(w, "  #[allow(dead_code)]")
-	rl(w, fmt.Sprintf("  fn into_checked(self) -> Result<%s> {", name))
+	rl(w, fmt.Sprintf("  pub fn into_checked(self) -> Result<%s> {", name))
 	hasArray := false
 	for _, m := range s.Members {
 		if m.Rows > 1 || m.Columns > 1 {
@@ -966,8 +1032,7 @@ func buildRustRawStruct(component ComponentDefinition, s ComponentDefinitionStru
 		}
 	}
 	if hasArray {
-		rl(w, "    #[allow(non_snake_case)]")
-		rl(w, fmt.Sprintf("    let INVALID_CAST = %s;", invalidCast))
+		rl(w, fmt.Sprintf("    let __act_invalid_cast = %s;", invalidCast))
 	}
 	rl(w, fmt.Sprintf("    Ok(%s {", name))
 	for _, m := range s.Members {
@@ -1107,6 +1172,7 @@ func buildRustApi(component ComponentDefinition, w LanguageWriter) error {
 	for _, namespace := range rustImportedNamespaces(component) {
 		lower := strings.ToLower(namespace)
 		rl(w, fmt.Sprintf("  /// Wrapper of the imported component %s, available after it was injected.", namespace))
+		rl(w, "  #[allow(dead_code)]")
 		rl(w, fmt.Sprintf("  fn imported_%s(&self) -> Result<%s::Wrapper> {", lower, lower))
 		rl(w, fmt.Sprintf("    let guard = self.imported_%s.lock().unwrap_or_else(|e| e.into_inner());", lower))
 		rl(w, "    guard.clone().ok_or_else(|| {")
@@ -1369,15 +1435,17 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 
 	hasTypeId := rustHasClassTypeId(component)
 	if hasTypeId {
+		baseClassName := rustTypeName(component.Global.BaseClassName)
+		classTypeIdMethodName := rustSnakeCase(component.Global.ClassTypeIdMethod)
 		rl(w, "")
 		if len(parent) == 0 {
-			rl(w, "  fn into_base(self) -> Base {")
+			rl(w, fmt.Sprintf("  fn into_base(self) -> %s {", baseClassName))
 			rl(w, "    self")
 			rl(w, "  }")
 			rl(w, "")
 			rl(w, "  /// Tells whether the instance is of class `T` or of a class derived from it.")
 			rl(w, "  pub fn is<T: Class>(&self) -> bool {")
-			rl(w, "    matches!(self.class_type_id(), Ok(id) if T::TYPE_IDS.contains(&id))")
+			rl(w, fmt.Sprintf("    matches!(self.%s(), Ok(id) if T::TYPE_IDS.contains(&id))", classTypeIdMethodName))
 			rl(w, "  }")
 			if acquireMethod, ok := findRustGlobalMethod(component, component.Global.AcquireMethod); ok {
 				exportName := GetCExportName(component.NameSpace, "Wrapper", acquireMethod, true)
@@ -1396,7 +1464,7 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 				rl(w, "  }")
 			}
 		} else {
-			rl(w, "  fn into_base(self) -> Base {")
+			rl(w, fmt.Sprintf("  fn into_base(self) -> %s {", baseClassName))
 			rl(w, "    self.parent.into_base()")
 			rl(w, "  }")
 		}
@@ -1414,7 +1482,7 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 			rl(w, "")
 			rl(w, "  /// Resolves the most specific class of the instance, to be used in a `match`.")
 			rl(w, fmt.Sprintf("  pub fn into_kind(self) -> %s {", kindName))
-			rl(w, "    let id = match self.class_type_id() {")
+			rl(w, fmt.Sprintf("    let id = match self.%s() {", classTypeIdMethodName))
 			rl(w, "      Ok(id) => id,")
 			rl(w, fmt.Sprintf("      Err(_) => return %s::Other(self),", kindName))
 			rl(w, "    };")
@@ -1470,6 +1538,8 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		if len(parent) != 0 {
 			expr = fmt.Sprintf("%s { parent: %s }", className, expr)
 		}
+		rl(w, fmt.Sprintf("impl private::Sealed for %s {}", className))
+		rl(w, "")
 		rl(w, fmt.Sprintf("impl Class for %s {", className))
 		rl(w, fmt.Sprintf("  const TYPE_IDS: &'static [u64] = &[%s];", strings.Join(rustTypeIds(component, class), ", ")))
 		ownId, _ := class.classTypeId(component.NameSpace)
@@ -1599,9 +1669,9 @@ func buildRustWrapper(component ComponentDefinition, w LanguageWriter) error {
 func rustWrapHandle(paramClass string, handle string) string {
 	if namespace, name, ok := rustImportedClass(paramClass); ok {
 		lower := strings.ToLower(namespace)
-		return fmt.Sprintf("unsafe { %s::%s::from_raw(&inner.imported_%s()?, %s) }", lower, name, lower, handle)
+		return fmt.Sprintf("unsafe { %s::%s::from_raw(&__act_inner.imported_%s()?, %s) }", lower, name, lower, handle)
 	}
-	return fmt.Sprintf("%s::from_handle(inner.clone(), %s)", rustTypeName(paramClass), handle)
+	return fmt.Sprintf("%s::from_handle(__act_inner.clone(), %s)", rustTypeName(paramClass), handle)
 }
 
 // writeRustMethod writes the safe wrapper of a method of the C ABI.
@@ -1660,7 +1730,7 @@ func rustCallbackSpecFor(component ComponentDefinition, functiontype ComponentDe
 				spec.cParams = append(spec.cParams, fmt.Sprintf("%s: Handle", name))
 				spec.closureArgs = append(spec.closureArgs, "&"+class)
 				spec.closureNames = append(spec.closureNames, name)
-				spec.conversions = append(spec.conversions, fmt.Sprintf("let %s = match %s::from_borrowed(&cb_wrapper, %s) { Ok(value) => value, Err(_) => return };", name, class, name))
+				spec.conversions = append(spec.conversions, fmt.Sprintf("let %s = match %s::from_borrowed(&__act_cb_wrapper, %s) { Ok(value) => value, Err(_) => return };", name, class, name))
 				spec.callArgs = append(spec.callArgs, "&"+name)
 			case "basicarray":
 				tp, err := rustBasicType(p.ParamClass)
@@ -1816,16 +1886,16 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 		if mode == rustCallbackSafe && param.ParamPass == "in" {
 			if param.ParamName == callbackUserData {
 				// the closures carry the user data
-				callArgs = append(callArgs, "cb_user_data")
-				initCallArgs = append(initCallArgs, "cb_user_data")
+				callArgs = append(callArgs, "__act_cb_user_data")
+				initCallArgs = append(initCallArgs, "__act_cb_user_data")
 				continue
 			}
 			if spec, ok := callbackSpecs[param.ParamName]; ok {
 				inDocs = append(inDocs, fmt.Sprintf("/// * `%s` - %s The closure is kept alive for as long as the wrapper exists.", name, doc))
 				bound := spec.closureType()
 				parameters = append(parameters, fmt.Sprintf("%s: impl %s + Send + 'static", name, bound))
-				callArgs = append(callArgs, name+"_trampoline")
-				initCallArgs = append(initCallArgs, name+"_trampoline")
+				callArgs = append(callArgs, "__act_"+name+"_trampoline")
+				initCallArgs = append(initCallArgs, "__act_"+name+"_trampoline")
 				continue
 			}
 		}
@@ -1844,10 +1914,10 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 				initCallArgs = append(initCallArgs, name)
 			case "string":
 				parameters = append(parameters, fmt.Sprintf("%s: &str", name))
-				declarations = append(declarations, fmt.Sprintf("let c_%s = CString::new(%s)", name, name))
+				declarations = append(declarations, fmt.Sprintf("let __act_c_%s = CString::new(%s)", name, name))
 				declarations = append(declarations, fmt.Sprintf("  .map_err(|_| Error::new(%s, \"the string parameter %s contains a NUL byte\"))?;", invalidParam, name))
-				callArgs = append(callArgs, fmt.Sprintf("c_%s.as_ptr()", name))
-				initCallArgs = append(initCallArgs, fmt.Sprintf("c_%s.as_ptr()", name))
+				callArgs = append(callArgs, fmt.Sprintf("__act_c_%s.as_ptr()", name))
+				initCallArgs = append(initCallArgs, fmt.Sprintf("__act_c_%s.as_ptr()", name))
 			case "enum":
 				parameters = append(parameters, fmt.Sprintf("%s: %s", name, class))
 				callArgs = append(callArgs, fmt.Sprintf("%s as i32", name))
@@ -1887,45 +1957,46 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 
 		case "out", "return":
 			outDocs = append(outDocs, fmt.Sprintf("/// * `%s` - %s", name, doc))
+			outVar := "__act_out_" + name
 			switch param.ParamType {
 			case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "bool", "single", "double", "pointer":
 				tp, _ := rustBasicType(param.ParamType)
-				declarations = append(declarations, fmt.Sprintf("let mut %s: %s = %s;", name, tp, rustZeroValue(param.ParamType)))
-				callArgs = append(callArgs, fmt.Sprintf("&mut %s", name))
-				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", name))
+				declarations = append(declarations, fmt.Sprintf("let mut %s: %s = %s;", outVar, tp, rustZeroValue(param.ParamType)))
+				callArgs = append(callArgs, fmt.Sprintf("&mut %s", outVar))
+				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", outVar))
 				returnTypes = append(returnTypes, tp)
-				returnValues = append(returnValues, name)
+				returnValues = append(returnValues, outVar)
 			case "enum":
-				declarations = append(declarations, fmt.Sprintf("let mut %s: i32 = 0;", name))
-				callArgs = append(callArgs, fmt.Sprintf("&mut %s", name))
-				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", name))
+				declarations = append(declarations, fmt.Sprintf("let mut %s: i32 = 0;", outVar))
+				callArgs = append(callArgs, fmt.Sprintf("&mut %s", outVar))
+				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", outVar))
 				returnTypes = append(returnTypes, class)
-				returnValues = append(returnValues, fmt.Sprintf("%s::from_raw(%s)?", class, name))
+				returnValues = append(returnValues, fmt.Sprintf("%s::from_raw(%s)?", class, outVar))
 			case "struct":
 				if rustStructNeedsRaw(component, param.ParamClass) {
 					raw := rustRawStructName(param.ParamClass)
-					declarations = append(declarations, fmt.Sprintf("let mut %s: %s = unsafe { mem::zeroed() };", name, raw))
-					callArgs = append(callArgs, fmt.Sprintf("(&mut %s as *mut %s).cast::<%s>()", name, raw, class))
-					initCallArgs = append(initCallArgs, fmt.Sprintf("(&mut %s as *mut %s).cast::<%s>()", name, raw, class))
+					declarations = append(declarations, fmt.Sprintf("let mut %s: %s = unsafe { mem::zeroed() };", outVar, raw))
+					callArgs = append(callArgs, fmt.Sprintf("(&mut %s as *mut %s).cast::<%s>()", outVar, raw, class))
+					initCallArgs = append(initCallArgs, fmt.Sprintf("(&mut %s as *mut %s).cast::<%s>()", outVar, raw, class))
 					returnTypes = append(returnTypes, class)
-					returnValues = append(returnValues, fmt.Sprintf("%s.into_checked()?", name))
+					returnValues = append(returnValues, fmt.Sprintf("%s.into_checked()?", outVar))
 				} else {
-					declarations = append(declarations, fmt.Sprintf("let mut %s: %s = unsafe { mem::zeroed() };", name, class))
-					callArgs = append(callArgs, fmt.Sprintf("&mut %s", name))
-					initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", name))
+					declarations = append(declarations, fmt.Sprintf("let mut %s: %s = unsafe { mem::zeroed() };", outVar, class))
+					callArgs = append(callArgs, fmt.Sprintf("&mut %s", outVar))
+					initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", outVar))
 					returnTypes = append(returnTypes, class)
-					returnValues = append(returnValues, name)
+					returnValues = append(returnValues, outVar)
 				}
 			case "string":
 				requiresInitCall = true
-				declarations = append(declarations, fmt.Sprintf("let mut needed_%s: u32 = 0;", name))
-				declarations = append(declarations, fmt.Sprintf("let mut filled_%s: u32 = 0;", name))
-				declarations = append(declarations, fmt.Sprintf("let mut buffer_%s: Vec<u8> = Vec::new();", name))
-				initCallArgs = append(initCallArgs, fmt.Sprintf("0, &mut needed_%s, ptr::null_mut()", name))
-				initLines = append(initLines, fmt.Sprintf("buffer_%s.resize(needed_%s as usize, 0);", name, name))
-				callArgs = append(callArgs, fmt.Sprintf("buffer_%s.len() as u32, &mut filled_%s, buffer_%s.as_mut_ptr() as *mut c_char", name, name, name))
+				declarations = append(declarations, fmt.Sprintf("let mut __act_needed_%s: u32 = 0;", name))
+				declarations = append(declarations, fmt.Sprintf("let mut __act_filled_%s: u32 = 0;", name))
+				declarations = append(declarations, fmt.Sprintf("let mut __act_buffer_%s: Vec<u8> = Vec::new();", name))
+				initCallArgs = append(initCallArgs, fmt.Sprintf("0, &mut __act_needed_%s, ptr::null_mut()", name))
+				initLines = append(initLines, fmt.Sprintf("__act_buffer_%s.resize(__act_needed_%s as usize, 0);", name, name))
+				callArgs = append(callArgs, fmt.Sprintf("__act_buffer_%s.len() as u32, &mut __act_filled_%s, __act_buffer_%s.as_mut_ptr() as *mut c_char", name, name, name))
 				returnTypes = append(returnTypes, "String")
-				returnValues = append(returnValues, fmt.Sprintf("string_from_buffer(&buffer_%s, filled_%s)", name, name))
+				returnValues = append(returnValues, fmt.Sprintf("string_from_buffer(&__act_buffer_%s, __act_filled_%s)", name, name))
 			case "basicarray", "structarray":
 				var elementType, zero string
 				bufferType, bufferPtr, resultExpr := "", "", ""
@@ -1945,33 +2016,37 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 					if rustStructNeedsRaw(component, param.ParamClass) {
 						bufferType = rustRawStructName(param.ParamClass)
 						bufferPtr = fmt.Sprintf(".cast::<%s>()", class)
-						resultExpr = fmt.Sprintf(".into_iter().map(%s::into_checked).collect::<Result<Vec<_>>>()?", bufferType)
+						if _, _, imported := rustImportedClass(param.ParamClass); imported {
+							resultExpr = ".into_iter().map(|v| v.into_checked().map_err(Error::from)).collect::<Result<Vec<_>>>()?"
+						} else {
+							resultExpr = fmt.Sprintf(".into_iter().map(%s::into_checked).collect::<Result<Vec<_>>>()?", bufferType)
+						}
 					}
 				}
 				if bufferType == "" {
 					bufferType = elementType
 				}
 				requiresInitCall = true
-				declarations = append(declarations, fmt.Sprintf("let mut needed_%s: u64 = 0;", name))
-				declarations = append(declarations, fmt.Sprintf("let mut buffer_%s: Vec<%s> = Vec::new();", name, bufferType))
-				initCallArgs = append(initCallArgs, fmt.Sprintf("0, &mut needed_%s, ptr::null_mut()", name))
-				initLines = append(initLines, fmt.Sprintf("buffer_%s.resize(needed_%s as usize, %s);", name, name, zero))
-				callArgs = append(callArgs, fmt.Sprintf("buffer_%s.len() as u64, &mut needed_%s, buffer_%s.as_mut_ptr()%s", name, name, name, bufferPtr))
-				postLines = append(postLines, fmt.Sprintf("buffer_%s.truncate(needed_%s as usize);", name, name))
+				declarations = append(declarations, fmt.Sprintf("let mut __act_needed_%s: u64 = 0;", name))
+				declarations = append(declarations, fmt.Sprintf("let mut __act_buffer_%s: Vec<%s> = Vec::new();", name, bufferType))
+				initCallArgs = append(initCallArgs, fmt.Sprintf("0, &mut __act_needed_%s, ptr::null_mut()", name))
+				initLines = append(initLines, fmt.Sprintf("__act_buffer_%s.resize(__act_needed_%s as usize, %s);", name, name, zero))
+				callArgs = append(callArgs, fmt.Sprintf("__act_buffer_%s.len() as u64, &mut __act_needed_%s, __act_buffer_%s.as_mut_ptr()%s", name, name, name, bufferPtr))
+				postLines = append(postLines, fmt.Sprintf("__act_buffer_%s.truncate(__act_needed_%s as usize);", name, name))
 				returnTypes = append(returnTypes, fmt.Sprintf("Vec<%s>", elementType))
-				returnValues = append(returnValues, fmt.Sprintf("buffer_%s%s", name, resultExpr))
+				returnValues = append(returnValues, fmt.Sprintf("__act_buffer_%s%s", name, resultExpr))
 			case "class":
-				declarations = append(declarations, fmt.Sprintf("let mut %s: Handle = ptr::null_mut();", name))
-				callArgs = append(callArgs, fmt.Sprintf("&mut %s", name))
-				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", name))
+				declarations = append(declarations, fmt.Sprintf("let mut %s: Handle = ptr::null_mut();", outVar))
+				callArgs = append(callArgs, fmt.Sprintf("&mut %s", outVar))
+				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", outVar))
 				returnTypes = append(returnTypes, class)
-				returnValues = append(returnValues, rustWrapHandle(param.ParamClass, name))
+				returnValues = append(returnValues, rustWrapHandle(param.ParamClass, outVar))
 			case "optionalclass":
-				declarations = append(declarations, fmt.Sprintf("let mut %s: Handle = ptr::null_mut();", name))
-				callArgs = append(callArgs, fmt.Sprintf("&mut %s", name))
-				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", name))
+				declarations = append(declarations, fmt.Sprintf("let mut %s: Handle = ptr::null_mut();", outVar))
+				callArgs = append(callArgs, fmt.Sprintf("&mut %s", outVar))
+				initCallArgs = append(initCallArgs, fmt.Sprintf("&mut %s", outVar))
 				returnTypes = append(returnTypes, fmt.Sprintf("Option<%s>", class))
-				returnValues = append(returnValues, fmt.Sprintf("if %s.is_null() { None } else { Some(%s) }", name, rustWrapHandle(param.ParamClass, name)))
+				returnValues = append(returnValues, fmt.Sprintf("if %s.is_null() { None } else { Some(%s) }", outVar, rustWrapHandle(param.ParamClass, outVar)))
 			default:
 				return fmt.Errorf("invalid method parameter type \"%s\" for %s.%s (%s)", param.ParamType, className, method.MethodName, param.ParamName)
 			}
@@ -2004,57 +2079,70 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 		for _, n := range names {
 			spec := callbackSpecs[n]
 			field := rustSnakeCase(n)
-			declarations = append(declarations, fmt.Sprintf("unsafe extern \"C\" fn %s_trampoline(%s) {", field, strings.Join(spec.cParams, ", ")))
+			declarations = append(declarations, fmt.Sprintf("unsafe extern \"C\" fn __act_%s_trampoline(%s) {", field, strings.Join(spec.cParams, ", ")))
 			declarations = append(declarations, fmt.Sprintf("  if %s.is_null() { return; }", spec.userDataName))
-			declarations = append(declarations, fmt.Sprintf("  let cb_state = &*(%s as *const CallbackState);", spec.userDataName))
+			declarations = append(declarations, fmt.Sprintf("  let __act_cb_state = &*(%s as *const CallbackState);", spec.userDataName))
 			if spec.usesClassArgs {
-				declarations = append(declarations, "  let cb_inner = match cb_state.inner.upgrade() { Some(inner) => inner, None => return };")
-				declarations = append(declarations, "  let cb_wrapper = Wrapper { inner: cb_inner };")
+				declarations = append(declarations, "  let __act_cb_inner = match __act_cb_state.inner.upgrade() { Some(inner) => inner, None => return };")
+				declarations = append(declarations, "  let __act_cb_wrapper = Wrapper { inner: __act_cb_inner };")
 			}
 			for _, c := range spec.conversions {
 				declarations = append(declarations, "  "+c)
 			}
-			declarations = append(declarations, "  let cb_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {")
-			declarations = append(declarations, fmt.Sprintf("    let mut callback = cb_state.%s.lock().unwrap_or_else(|e| e.into_inner());", field))
-			declarations = append(declarations, fmt.Sprintf("    (*callback)(%s)", strings.Join(spec.callArgs, ", ")))
+			declarations = append(declarations, "  let __act_cb_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {")
+			declarations = append(declarations, fmt.Sprintf("    let mut __act_callback = __act_cb_state.%s.lock().unwrap_or_else(|e| e.into_inner());", field))
+			declarations = append(declarations, fmt.Sprintf("    (*__act_callback)(%s)", strings.Join(spec.callArgs, ", ")))
 			declarations = append(declarations, "  }));")
 			declarations = append(declarations, "  // a panic must not unwind into the library")
 			if len(spec.outPointers) == 0 {
-				declarations = append(declarations, "  if cb_result.is_err() { std::process::abort(); }")
+				declarations = append(declarations, "  if __act_cb_result.is_err() { std::process::abort(); }")
 			} else {
-				declarations = append(declarations, "  let cb_values = match cb_result { Ok(values) => values, Err(_) => std::process::abort() };")
+				declarations = append(declarations, "  let __act_cb_values = match __act_cb_result { Ok(values) => values, Err(_) => std::process::abort() };")
 			}
 			switch len(spec.outPointers) {
 			case 0:
 			case 1:
-				declarations = append(declarations, rustCallbackWrite(spec, 0, "cb_values"))
+				declarations = append(declarations, rustCallbackWrite(spec, 0, "__act_cb_values"))
 			default:
 				for i := range spec.outPointers {
-					declarations = append(declarations, rustCallbackWrite(spec, i, fmt.Sprintf("cb_values.%d", i)))
+					declarations = append(declarations, rustCallbackWrite(spec, i, fmt.Sprintf("__act_cb_values.%d", i)))
 				}
 			}
 			declarations = append(declarations, "}")
 		}
 		fields := []string{}
 		if usesClasses {
-			fields = append(fields, "inner: Arc::downgrade(inner)")
+			fields = append(fields, "inner: Arc::downgrade(__act_inner)")
 		}
 		for _, n := range names {
 			fields = append(fields, fmt.Sprintf("%s: Mutex::new(std::boxed::Box::new(%s))", rustSnakeCase(n), rustSnakeCase(n)))
 		}
-		declarations = append(declarations, fmt.Sprintf("let cb_state = Arc::new(CallbackState { %s });", strings.Join(fields, ", ")))
-		declarations = append(declarations, "let cb_user_data = Arc::as_ptr(&cb_state) as *mut c_void;")
+		declarations = append(declarations, fmt.Sprintf("let __act_cb_state = std::boxed::Box::new(CallbackState { %s });", strings.Join(fields, ", ")))
+		declarations = append(declarations, "let __act_cb_user_data = (&*__act_cb_state as *const CallbackState) as *mut c_void;")
 		key := "0usize"
 		if !isGlobal {
-			key = "handle as usize"
+			key = "__act_handle as usize"
 		}
-		postLines = append(postLines, fmt.Sprintf("inner.callbacks.lock().unwrap_or_else(|e| e.into_inner()).insert((%s, \"%s\"), std::boxed::Box::new(cb_state));", key, rustSnakeCase(method.MethodName)))
+		postLines = append(postLines, fmt.Sprintf("__act_inner.callbacks.lock().unwrap_or_else(|e| e.into_inner()).insert((%s, \"%s\"), __act_cb_state as std::boxed::Box<dyn std::any::Any + Send>);", key, rustSnakeCase(method.MethodName)))
 	}
 
 	isUnsafe := false
-	unsafeDocs := false
+	safetyDoc := ""
 	if len(rawParams) > 0 {
 		isUnsafe = true
+	}
+	if isGlobal && len(component.Global.ReleaseMethod) > 0 && method.MethodName == component.Global.ReleaseMethod {
+		isUnsafe = true
+		safetyDoc = "Decrements the reference count of an instance that is still owned by Rust and will be released again on drop. Only call this if a matching extra reference was previously acquired."
+	}
+	if !isGlobal && component.isMultiThreadedEnv() {
+		if method.MethodName == LockInstanceMethod().MethodName {
+			isUnsafe = true
+			safetyDoc = "Locks the instance's internal mutex directly. The caller must not already hold the lock on this thread and must pair it with the corresponding unlock call."
+		} else if method.MethodName == UnlockInstanceMethod().MethodName {
+			isUnsafe = true
+			safetyDoc = "Unlocks the instance's internal mutex directly. The caller must currently hold the lock on this thread."
+		}
 	}
 	if isGlobal && len(method.MethodName) > 0 && method.MethodName == component.Global.InjectionMethod && len(component.ImportComponents) > 0 {
 		namespaceParam, symbolParam := "", ""
@@ -2072,17 +2160,17 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 			for _, namespace := range rustImportedNamespaces(component) {
 				lower := strings.ToLower(namespace)
 				postLines = append(postLines, fmt.Sprintf("  \"%s\" => {", namespace))
-				postLines = append(postLines, fmt.Sprintf("    let mut slot = inner.imported_%s.lock().unwrap_or_else(|e| e.into_inner());", lower))
-				postLines = append(postLines, "    if slot.is_some() {")
+				postLines = append(postLines, fmt.Sprintf("    let mut __act_slot = __act_inner.imported_%s.lock().unwrap_or_else(|e| e.into_inner());", lower))
+				postLines = append(postLines, "    if __act_slot.is_some() {")
 				postLines = append(postLines, fmt.Sprintf("      return Err(Error::new(%s, \"the component %s has already been injected\"));", couldNotLoad, namespace))
 				postLines = append(postLines, "    }")
-				postLines = append(postLines, fmt.Sprintf("    *slot = Some(unsafe { %s::Wrapper::from_symbol_lookup_method(%s) }?);", lower, symbolParam))
+				postLines = append(postLines, fmt.Sprintf("    *__act_slot = Some(unsafe { %s::Wrapper::from_symbol_lookup_method(%s) }?);", lower, symbolParam))
 				postLines = append(postLines, "  }")
 			}
 			postLines = append(postLines, fmt.Sprintf("  _ => return Err(Error::new(%s, format!(\"unknown namespace {}\", %s))),", couldNotLoad, namespaceParam))
 			postLines = append(postLines, "}")
 			isUnsafe = true
-			unsafeDocs = true
+			safetyDoc = "The symbol lookup method must be valid for the imported component, and its library must stay loaded for as long as this wrapper is used. Prefer the safe `inject_*` functions."
 		}
 	}
 
@@ -2133,11 +2221,10 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 		}
 	}
 
-	if unsafeDocs {
+	if len(safetyDoc) > 0 {
 		rl(w, "  ///")
 		rl(w, "  /// # Safety")
-		rl(w, "  /// The symbol lookup method must be valid for the imported component, and its library must stay loaded")
-		rl(w, "  /// for as long as this wrapper is used. Prefer the safe `inject_*` functions.")
+		rl(w, "  /// "+safetyDoc)
 	} else if len(rawParams) > 0 {
 		rl(w, "  ///")
 		rl(w, "  /// # Safety")
@@ -2149,6 +2236,9 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 	signature := "&self"
 	if len(parameters) > 0 {
 		signature += ", " + strings.Join(parameters, ", ")
+	}
+	if len(parameters) >= 7 {
+		rl(w, "  #[allow(clippy::too_many_arguments)]")
 	}
 	switch rustSnakeCase(method.MethodName) {
 	case "clone", "default", "drop", "next", "from_str", "add", "sub", "mul", "div", "neg", "not", "eq", "cmp", "hash":
@@ -2166,13 +2256,13 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 
 	handleExpr := "ptr::null_mut()"
 	if isGlobal {
-		rl(w, "    let inner = &self.inner;")
+		rl(w, "    let __act_inner = &self.inner;")
 	} else {
-		rl(w, "    let inner = self.inner_arc();")
-		rl(w, "    let handle = self.handle();")
-		handleExpr = "handle"
-		callArgs = append([]string{"handle"}, callArgs...)
-		initCallArgs = append([]string{"handle"}, initCallArgs...)
+		rl(w, "    let __act_inner = self.inner_arc();")
+		rl(w, "    let __act_handle = self.handle();")
+		handleExpr = "__act_handle"
+		callArgs = append([]string{"__act_handle"}, callArgs...)
+		initCallArgs = append([]string{"__act_handle"}, initCallArgs...)
 	}
 	for _, line := range declarations {
 		rl(w, "    "+line)
@@ -2183,20 +2273,20 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 		if class, ok := findRustClass(component, className); ok {
 			option := component.getRealThreadSafetyOption(&class)
 			if (option == eThreadSafetySoft && requiresInitCall) || option == eThreadSafetyStrict {
-				rl(w, "    let _lock = InstanceLock::new(inner, handle)?;")
+				rl(w, "    let __act_lock = InstanceLock::new(__act_inner, __act_handle)?;")
 			}
 		}
 	}
 
 	if requiresInitCall {
-		rl(w, fmt.Sprintf("    let code = unsafe { (inner.api.%s)(%s) };", exportName, strings.Join(initCallArgs, ", ")))
-		rl(w, fmt.Sprintf("    inner.check(%s, code)?;", handleExpr))
+		rl(w, fmt.Sprintf("    let __act_code = unsafe { (__act_inner.api.%s)(%s) };", exportName, strings.Join(initCallArgs, ", ")))
+		rl(w, fmt.Sprintf("    __act_inner.check(%s, __act_code)?;", handleExpr))
 		for _, line := range initLines {
 			rl(w, "    "+line)
 		}
 	}
-	rl(w, fmt.Sprintf("    let code = unsafe { (inner.api.%s)(%s) };", exportName, strings.Join(callArgs, ", ")))
-	rl(w, fmt.Sprintf("    inner.check(%s, code)?;", handleExpr))
+	rl(w, fmt.Sprintf("    let __act_code = unsafe { (__act_inner.api.%s)(%s) };", exportName, strings.Join(callArgs, ", ")))
+	rl(w, fmt.Sprintf("    __act_inner.check(%s, __act_code)?;", handleExpr))
 	for _, line := range postLines {
 		rl(w, "    "+line)
 	}

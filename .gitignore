@@ -20,6 +20,7 @@ Examples/**/build
 Examples/**/build-*
 Examples/**/bin
 Examples/**/obj
+Examples/**/target
 Cargo.lock
 
 # Visual Studio Code
