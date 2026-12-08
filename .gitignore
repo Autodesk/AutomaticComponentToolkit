@@ -29,3 +29,9 @@ debug
 
 # Jetbrains
 .idea/
+
+# WASM example build output
+Examples/**/Examples/WASM/*Binding.js
+Examples/**/Examples/WASM/*Binding.wasm
+Examples/**/Examples/WASM/*Binding.d.ts
+Examples/**/Examples/WASM/build_*

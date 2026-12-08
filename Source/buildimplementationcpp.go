@@ -1354,6 +1354,12 @@ func buildCPPStubClass(component ComponentDefinition, class ComponentDefinitionC
 				continue;
 			}
 
+			// The derived interfaces implement ClassTypeId themselves. A second implementation in the
+			// base stub makes the diamond ambiguous ("more than one final overrider").
+			if component.isBaseClass(class) && method.MethodName == component.Global.ClassTypeIdMethod {
+				continue
+			}
+
 			methodstring, implementationdeclaration, err := buildCPPInterfaceMethodDeclaration(method, class.ClassName, NameSpace, ClassIdentifier, BaseName, stubimplw.IndentString, false, false, false)
 			if err != nil {
 				return err

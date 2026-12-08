@@ -66,8 +66,6 @@ public:
 	* Public member functions to implement.
 	*/
 
-	LibUnitTest_uint64 ClassTypeId() override;
-
 };
 
 } // namespace Impl

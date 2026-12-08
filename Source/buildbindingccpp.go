@@ -2462,7 +2462,7 @@ func buildDynamicCExample(componentdefinition ComponentDefinition, w LanguageWri
 	if len(componentdefinition.Global.PrereleaseMethod) > 0 || len(componentdefinition.Global.BuildinfoMethod) > 0 {
 		w.Writeln("  %s_uint32 nBufferRequired = 0;", NameSpace)
 		w.Writeln("  %s_uint8* theString = NULL;", NameSpace)
-		w.Writeln("  bool bHasInfo = false;", NameSpace)
+		w.Writeln("  bool bHasInfo = false;")
 	}
 	if len(componentdefinition.Global.PrereleaseMethod) > 0 {
 		w.Writeln("  eResult = sWrapperTable.m_%s(&bHasInfo, 0, &nBufferRequired, theString);", componentdefinition.Global.PrereleaseMethod)
@@ -2475,7 +2475,7 @@ func buildDynamicCExample(componentdefinition ComponentDefinition, w LanguageWri
 		w.Writeln("    theString[nBufferRequired] = 0;")
 		w.Writeln("    eResult = sWrapperTable.m_%s(&bHasInfo, nBufferRequired + 1, &nBufferRequired, theString);", componentdefinition.Global.PrereleaseMethod)
 		w.Writeln("    if (%s_SUCCESS != eResult) {", strings.ToUpper(NameSpace))
-		w.Writeln("      printf(\"Failed to get prerelease information\\n\"")
+		w.Writeln("      printf(\"Failed to get prerelease information\\n\");")
 		w.Writeln("      releaseWrapper(&sWrapperTable);")
 		w.Writeln("      free(theString);")
 		w.Writeln("      return eResult;")
@@ -2497,7 +2497,7 @@ func buildDynamicCExample(componentdefinition ComponentDefinition, w LanguageWri
 		w.Writeln("    theString[nBufferRequired] = 0;")
 		w.Writeln("    eResult = sWrapperTable.m_%s(&bHasInfo, nBufferRequired + 1, &nBufferRequired, theString);", componentdefinition.Global.BuildinfoMethod)
 		w.Writeln("    if (%s_SUCCESS != eResult) {", strings.ToUpper(NameSpace))
-		w.Writeln("      printf(\"Failed to get build information\\n\"")
+		w.Writeln("      printf(\"Failed to get build information\\n\");")
 		w.Writeln("      releaseWrapper(&sWrapperTable);")
 		w.Writeln("      free(theString);")
 		w.Writeln("      return eResult;")
