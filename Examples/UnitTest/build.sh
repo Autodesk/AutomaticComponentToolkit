@@ -19,4 +19,5 @@ echo "Build and test bindings examples with C++ library"
 ./LibUnitTest_component/Examples/Go/build.sh
 ./LibUnitTest_component/Examples/Pascal/build.sh
 ./LibUnitTest_component/Examples/Python/build.sh
+./LibUnitTest_component/Examples/Rust/build.sh
 echo "Build and test are done and successful"

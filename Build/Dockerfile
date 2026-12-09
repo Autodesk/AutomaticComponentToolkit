@@ -29,12 +29,17 @@ RUN dnf -y module enable python39 && \
 # RUN dnf -y install libicu libicu-devel
 
 # Free Pascal 3.0.4
-RUN (cd /opt && curl -O -L 'http://downloads.sourceforge.net/project/freepascal/Linux/3.0.4/fpc-3.0.4-1.x86_64.rpm' \
+RUN (cd /opt && curl -f -O -L --retry 5 --retry-delay 5 -C - 'https://downloads.freepascal.org/fpc/dist/3.0.4/x86_64-linux/fpc-3.0.4-1.x86_64.rpm' \
     && rpm -i fpc-3.0.4-1.x86_64.rpm)
 
 # Go
 RUN (cd /opt && curl -O -L https://golang.org/dl/go1.17.2.linux-amd64.tar.gz && tar zxvf go1.17.2.linux-amd64.tar.gz)
 ENV PATH="${PATH}:/opt/go/bin"
+
+# Rust
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+ENV PATH="${PATH}:/opt/cargo/bin"
 
 # Java & Mono
 RUN dnf -y install java-11-openjdk-devel

@@ -1,0 +1,12 @@
+[package]
+name = "calculation_example"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+calculation = { path = "../../Bindings/Rust" }
+numbers = { path = "../../../Numbers_component/Bindings/Rust" }
+
+[[bin]]
+name = "calculation_example"
+path = "Calculation_example.rs"

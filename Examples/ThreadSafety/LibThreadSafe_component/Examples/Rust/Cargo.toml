@@ -1,0 +1,11 @@
+[package]
+name = "libthreadsafe_example"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libthreadsafe = { path = "../../Bindings/Rust" }
+
+[[bin]]
+name = "libthreadsafe_example"
+path = "LibThreadSafe_example.rs"

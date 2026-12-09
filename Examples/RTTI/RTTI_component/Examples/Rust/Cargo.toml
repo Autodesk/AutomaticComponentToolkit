@@ -1,0 +1,11 @@
+[package]
+name = "rtti_example"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rtti = { path = "../../Bindings/Rust" }
+
+[[bin]]
+name = "rtti_example"
+path = "RTTI_example.rs"
