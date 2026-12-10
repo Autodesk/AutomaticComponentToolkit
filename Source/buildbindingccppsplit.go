@@ -92,6 +92,12 @@ func BuildBindingCppSplit(component ComponentDefinition, outputFolder string, in
 	w.Writeln("#ifndef __%s_CPPHEADER_SPLIT_FWD", upperNameSpace)
 	w.Writeln("#define __%s_CPPHEADER_SPLIT_FWD", upperNameSpace)
 	w.Writeln("")
+	w.Writeln("#ifdef _WIN32")
+	w.Writeln("#include <windows.h>")
+	w.Writeln("#else // _WIN32")
+	w.Writeln("#include <dlfcn.h>")
+	w.Writeln("#endif // _WIN32")
+	w.Writeln("")
 	w.Writeln("#include \"%s_types.hpp\"", BaseName)
 	w.Writeln("")
 	w.Writeln("#include <memory>")
@@ -268,12 +274,6 @@ func buildSplitWrapperHeader(component ComponentDefinition, outputFolder string,
 func writeSplitSourcePrologue(w LanguageWriter, umbrellaHeaderName string, tableHeaderName string) {
 	w.Writeln("#include \"%s\"", umbrellaHeaderName)
 	w.Writeln("#include \"%s\"", tableHeaderName)
-	w.Writeln("")
-	w.Writeln("#ifdef _WIN32")
-	w.Writeln("#include <windows.h>")
-	w.Writeln("#else // _WIN32")
-	w.Writeln("#include <dlfcn.h>")
-	w.Writeln("#endif // _WIN32")
 	w.Writeln("")
 }
 
