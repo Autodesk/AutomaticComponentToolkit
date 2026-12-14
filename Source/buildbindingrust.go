@@ -1142,9 +1142,9 @@ func buildRustApi(component ComponentDefinition, w LanguageWriter) error {
 	rl(w, "  api: Api,")
 	rl(w, "  _lib: Option<Library>,")
 	if len(component.Functions) > 0 {
-		rl(w, "  /// closures registered as callbacks, kept alive for as long as the library is in use")
+		rl(w, "  /// closures registered as callbacks, kept alive until the wrapper and all instances are dropped")
 		rl(w, "  #[allow(dead_code, clippy::type_complexity)]")
-		rl(w, "  callbacks: Mutex<std::collections::HashMap<(usize, &'static str), std::boxed::Box<dyn std::any::Any + Send>>>,")
+		rl(w, "  callbacks: Mutex<Vec<std::boxed::Box<dyn std::any::Any + Send>>>,")
 	}
 	for _, namespace := range rustImportedNamespaces(component) {
 		rl(w, fmt.Sprintf("  imported_%s: Mutex<Option<%s::Wrapper>>,", strings.ToLower(namespace), strings.ToLower(namespace)))
@@ -1161,7 +1161,7 @@ func buildRustApi(component ComponentDefinition, w LanguageWriter) error {
 	rl(w, "      api,")
 	rl(w, "      _lib: lib,")
 	if len(component.Functions) > 0 {
-		rl(w, "      callbacks: Mutex::new(std::collections::HashMap::new()),")
+		rl(w, "      callbacks: Mutex::new(Vec::new()),")
 	}
 	for _, namespace := range rustImportedNamespaces(component) {
 		rl(w, fmt.Sprintf("      imported_%s: Mutex::new(None),", strings.ToLower(namespace)))
@@ -1384,13 +1384,12 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		rl(w, "  handle: Handle,")
 		rl(w, "}")
 		rl(w, "")
-		rl(w, "// Instances may be moved between threads. They may only be shared between threads if the class is")
-		rl(w, "// declared with the strict threadsafetyoption in the ACT class definition.")
-		rl(w, fmt.Sprintf("unsafe impl Send for %s {}", className))
 		if component.isMultiThreadedEnv() && component.getRealThreadSafetyOption(&class) == eThreadSafetyStrict {
+			rl(w, "// This class is declared with threadsafetyoption=\"strict\", so the library locks its methods.")
+			rl(w, fmt.Sprintf("unsafe impl Send for %s {}", className))
 			rl(w, fmt.Sprintf("unsafe impl Sync for %s {}", className))
+			rl(w, "")
 		}
-		rl(w, "")
 		rl(w, fmt.Sprintf("impl %s {", className))
 		rl(w, "  #[allow(dead_code)]")
 		rl(w, "  fn from_handle(inner: Arc<Inner>, handle: Handle) -> Self {")
@@ -1413,6 +1412,8 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 		rl(w, "}")
 		rl(w, "")
 		if component.isMultiThreadedEnv() && component.getRealThreadSafetyOption(&class) == eThreadSafetyStrict {
+			rl(w, "// This class is declared with threadsafetyoption=\"strict\", so the library locks its methods.")
+			rl(w, fmt.Sprintf("unsafe impl Send for %s {}", className))
 			rl(w, fmt.Sprintf("unsafe impl Sync for %s {}", className))
 			rl(w, "")
 		}
@@ -1447,22 +1448,6 @@ func buildRustClass(component ComponentDefinition, class ComponentDefinitionClas
 			rl(w, "  pub fn is<T: Class>(&self) -> bool {")
 			rl(w, fmt.Sprintf("    matches!(self.%s(), Ok(id) if T::TYPE_IDS.contains(&id))", classTypeIdMethodName))
 			rl(w, "  }")
-			if acquireMethod, ok := findRustGlobalMethod(component, component.Global.AcquireMethod); ok {
-				exportName := GetCExportName(component.NameSpace, "Wrapper", acquireMethod, true)
-				rl(w, "")
-				rl(w, "  /// Returns another reference to the instance as class `T`, or `None` if it is not an instance of `T`.")
-				rl(w, "  /// In contrast to `downcast`, the instance stays usable, so it can be tested against several classes.")
-				rl(w, "  pub fn cast<T: Class>(&self) -> Option<T> {")
-				rl(w, "    if !self.is::<T>() {")
-				rl(w, "      return None;")
-				rl(w, "    }")
-				rl(w, fmt.Sprintf("    let code = unsafe { (self.inner.api.%s)(self.handle) };", exportName))
-				rl(w, "    if code != 0 {")
-				rl(w, "      return None;")
-				rl(w, "    }")
-				rl(w, fmt.Sprintf("    Some(T::from_base(%s { inner: self.inner.clone(), handle: self.handle }))", className))
-				rl(w, "  }")
-			}
 		} else {
 			rl(w, fmt.Sprintf("  fn into_base(self) -> %s {", baseClassName))
 			rl(w, "    self.parent.into_base()")
@@ -2119,17 +2104,17 @@ func writeRustMethodMode(component ComponentDefinition, method ComponentDefiniti
 		}
 		declarations = append(declarations, fmt.Sprintf("let __act_cb_state = std::boxed::Box::new(CallbackState { %s });", strings.Join(fields, ", ")))
 		declarations = append(declarations, "let __act_cb_user_data = (&*__act_cb_state as *const CallbackState) as *mut c_void;")
-		key := "0usize"
-		if !isGlobal {
-			key = "__act_handle as usize"
-		}
-		postLines = append(postLines, fmt.Sprintf("__act_inner.callbacks.lock().unwrap_or_else(|e| e.into_inner()).insert((%s, \"%s\"), __act_cb_state as std::boxed::Box<dyn std::any::Any + Send>);", key, rustSnakeCase(method.MethodName)))
+		postLines = append(postLines, "__act_inner.callbacks.lock().unwrap_or_else(|e| e.into_inner()).push(__act_cb_state as std::boxed::Box<dyn std::any::Any + Send>);")
 	}
 
 	isUnsafe := false
 	safetyDoc := ""
 	if len(rawParams) > 0 {
 		isUnsafe = true
+	}
+	if isGlobal && len(component.Global.AcquireMethod) > 0 && method.MethodName == component.Global.AcquireMethod {
+		isUnsafe = true
+		safetyDoc = "Increments the reference count of an instance without locking it. The caller must ensure no other thread concurrently modifies the instance's reference count and must pair it with a matching release."
 	}
 	if isGlobal && len(component.Global.ReleaseMethod) > 0 && method.MethodName == component.Global.ReleaseMethod {
 		isUnsafe = true

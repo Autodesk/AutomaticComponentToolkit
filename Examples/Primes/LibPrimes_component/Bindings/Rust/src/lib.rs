@@ -291,9 +291,9 @@ impl Api {
 struct Inner {
   api: Api,
   _lib: Option<Library>,
-  /// closures registered as callbacks, kept alive for as long as the library is in use
+  /// closures registered as callbacks, kept alive until the wrapper and all instances are dropped
   #[allow(dead_code, clippy::type_complexity)]
-  callbacks: Mutex<std::collections::HashMap<(usize, &'static str), std::boxed::Box<dyn std::any::Any + Send>>>,
+  callbacks: Mutex<Vec<std::boxed::Box<dyn std::any::Any + Send>>>,
 }
 
 // The function table and the library handle are immutable after loading.
@@ -305,7 +305,7 @@ impl Inner {
     Arc::new(Self {
       api,
       _lib: lib,
-      callbacks: Mutex::new(std::collections::HashMap::new()),
+      callbacks: Mutex::new(Vec::new()),
     })
   }
 
@@ -357,10 +357,6 @@ pub struct Base {
   handle: Handle,
 }
 
-// Instances may be moved between threads. They may only be shared between threads if the class is
-// declared with the strict threadsafetyoption in the ACT class definition.
-unsafe impl Send for Base {}
-
 impl Base {
   #[allow(dead_code)]
   fn from_handle(inner: Arc<Inner>, handle: Handle) -> Self {
@@ -405,19 +401,6 @@ impl Base {
   /// Tells whether the instance is of class `T` or of a class derived from it.
   pub fn is<T: Class>(&self) -> bool {
     matches!(self.class_type_id(), Ok(id) if T::TYPE_IDS.contains(&id))
-  }
-
-  /// Returns another reference to the instance as class `T`, or `None` if it is not an instance of `T`.
-  /// In contrast to `downcast`, the instance stays usable, so it can be tested against several classes.
-  pub fn cast<T: Class>(&self) -> Option<T> {
-    if !self.is::<T>() {
-      return None;
-    }
-    let code = unsafe { (self.inner.api.libprimes_acquireinstance)(self.handle) };
-    if code != 0 {
-      return None;
-    }
-    Some(T::from_base(Base { inner: self.inner.clone(), handle: self.handle }))
   }
 
   /// Narrows the instance to class `T` if it is an instance of it, or returns it unchanged otherwise.
@@ -891,7 +874,10 @@ impl Wrapper {
   ///
   /// # Arguments
   /// * `instance` - Instance Handle
-  pub fn acquire_instance(&self, instance: &Base) -> Result<()> {
+  ///
+  /// # Safety
+  /// Increments the reference count of an instance without locking it. The caller must ensure no other thread concurrently modifies the instance's reference count and must pair it with a matching release.
+  pub unsafe fn acquire_instance(&self, instance: &Base) -> Result<()> {
     let __act_inner = &self.inner;
     let __act_code = unsafe { (__act_inner.api.libprimes_acquireinstance)(instance.handle()) };
     __act_inner.check(ptr::null_mut(), __act_code)?;

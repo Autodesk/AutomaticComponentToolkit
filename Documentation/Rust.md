@@ -73,7 +73,6 @@ Enumerations written by the library are checked before they reach your code. A v
 Classes are structs that dereference to their parent class, so the methods of the parent are available on the child. Every class implements `Class`, which carries the type identifiers used for run-time type checks:
 
 * `instance.is::<Giraffe>()` tells whether an instance is, or derives from, a class.
-* `instance.cast::<Giraffe>()` returns a new reference as `Option<Giraffe>`.
 * `instance.downcast::<Giraffe>()` consumes the instance and returns `Result<Giraffe, Animal>`.
 * `animal.into_kind()` returns an enum with a variant per derived class, to be used in a `match`.
 
@@ -81,7 +80,7 @@ These need a `classtypeidmethod` in the IDL.
 
 ## Threads
 
-Instances are `Send`. They are `Sync` only if the class is declared with `threadsafetyoption="strict"`; the library protects such instances for every call. For `soft` and `none`, share an instance between threads only if you serialise the calls yourself.
+Only classes declared with `threadsafetyoption="strict"` are `Send` and `Sync`; the library protects such instances for every call. Classes with `soft` or `none` are neither `Send` nor `Sync`.
 
 ## Callbacks
 
@@ -98,8 +97,8 @@ writer.set_progress_callback(move |progress, _identifier| {
 
 * Parameters of the function type become closure arguments (strings as `&str`, arrays as slices, enumerations checked, classes as borrowed references). `out` and `return` parameters become the return value of the closure, a tuple if there are several.
 * The closure has to be `Send + 'static`. Several callbacks of one method share state through an `Arc<Mutex<..>>`.
-* The closure is kept until the same callback is set again on the same instance, or until the wrapper is dropped. Do not capture the `Wrapper` or class instances in the closure, as that would create a reference cycle keeping the library loaded.
-* The library may call the closure from any thread. Calls of one callback are serialised, so the closure must not cause the same callback to be called again while it runs. Do not replace a callback while the library may concurrently invoke the previously registered one.
+* Registered closures are kept alive until the wrapper and all instances created from it are dropped, so replacing a callback (even from inside a running callback) does not free the previous callback state while the library may still be using it. Do not capture the `Wrapper` or class instances in the closure, as that would create a reference cycle keeping the library loaded.
+* The library may call the closure from any thread. Calls of one callback are serialised, so the closure must not cause the same callback to be called again while it runs.
 * A panic in the closure aborts the process, because it cannot unwind through the library.
 
 The same method exists with the callbacks of the C ABI as `<name>_raw`. It is `unsafe` and takes the function pointer and the user data. Function types that cannot be mapped (no user data pointer, arrays or structs that the callback has to fill) are only available this way, under their normal name. Callback functions have to be `unsafe extern "C" fn`, must not panic, and anything they are given has to outlive the registration.
