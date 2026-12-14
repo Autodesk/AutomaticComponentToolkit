@@ -343,6 +343,16 @@ test('Processor.SetProgressCallback replaces the previous callback', () => {
 	processor.Run();
 	equal(first, 0); equal(second, 3);
 });
+test('Processor.SetProgressCallback re-registering from inside a running callback', () => {
+	let first = 0, second = 0;
+	processor.SetProgressCallback(() => {
+		first++;
+		processor.SetProgressCallback(() => { second++; return false; });
+		return false;
+	});
+	equal(processor.Run(), 3);
+	equal(first, 1); equal(second, 2);
+});
 test('Processor.SetProgressCallback(null) removes the callback', () => {
 	processor.SetProgressCallback(() => true);
 	processor.SetProgressCallback(null);

@@ -844,31 +844,31 @@ static emscripten::val wasmStructsToJS_AllScalars(const std::vector<sAllScalars>
 }
 
 // Holds the JS functions of one call that sets callbacks. It is passed to the library as user data and stays alive
-// until the same method of the same object is called again (callbacks are replaced) or the module ends.
+// until the module ends; ClearCallbacks() releases the JS functions while keeping the context itself alive so a
+// late call from the library finds no function and returns quietly.
 struct WasmCallbackContext {
     std::map<std::string, emscripten::val> functions;
 };
 
-static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbackContext>>& wasmCallbackRegistry() {
-    static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbackContext>> registry;
+static std::map<const void*, std::vector<std::unique_ptr<WasmCallbackContext>>>& wasmCallbackRegistry() {
+    static std::map<const void*, std::vector<std::unique_ptr<WasmCallbackContext>>> registry;
     return registry;
 }
 
-static void wasmStoreCallbacks(const void* owner, const std::string& method, std::unique_ptr<WasmCallbackContext> context) {
-    wasmCallbackRegistry()[std::make_pair(owner, method)] = std::move(context);
-}
-
-static void wasmClearCallbacks(const void* owner, const std::string& method) {
-    wasmCallbackRegistry().erase(std::make_pair(owner, method));
+static void wasmStoreCallbacks(const void* owner, std::unique_ptr<WasmCallbackContext> context) {
+    wasmCallbackRegistry()[owner].push_back(std::move(context));
 }
 
 // ClearCallbacks() of a JS object: releases the JS functions that were registered through that object. The (small) context
 // itself stays alive, because the library may still hold its address: a late call from the library finds no function and
 // returns quietly, see the trampolines.
 static void wasmReleaseOwnerFunctions(const void* owner) {
-    for (auto& entry : wasmCallbackRegistry()) {
-        if (entry.first.first == owner && entry.second) {
-            entry.second->functions.clear();
+    auto found = wasmCallbackRegistry().find(owner);
+    if (found != wasmCallbackRegistry().end()) {
+        for (auto& context : found->second) {
+            if (context) {
+                context->functions.clear();
+            }
         }
     }
 }
@@ -881,23 +881,22 @@ template <class T> static void wasmClearCallbacksOfGlobal(const T& self) {
     wasmReleaseOwnerFunctions(&self);
 }
 
-// Replaces (or removes) the callbacks of a method after the library call returned. If the call threw, the library keeps
-// the previous callbacks and their user data, so the previous context must stay alive and the new one is dropped.
+// Stores the callbacks of a method after the library call returned. Previous contexts of the same owner are kept
+// alive rather than deleted, because the library may still hold their addresses (for example, per-slot callbacks,
+// factory methods that attach a callback to each created object, or a callback that registers a new callback while
+// running). If the call threw, the new context is dropped without touching existing ones.
 struct WasmCallbackCommit {
     const void* owner;
-    std::string method;
     std::unique_ptr<WasmCallbackContext> context;
     int exceptionsAtStart;
-    WasmCallbackCommit(const void* o, const std::string& m, std::unique_ptr<WasmCallbackContext> c)
-        : owner(o), method(m), context(std::move(c)), exceptionsAtStart(std::uncaught_exceptions()) {}
+    WasmCallbackCommit(const void* o, std::unique_ptr<WasmCallbackContext> c)
+        : owner(o), context(std::move(c)), exceptionsAtStart(std::uncaught_exceptions()) {}
     ~WasmCallbackCommit() {
         if (std::uncaught_exceptions() > exceptionsAtStart) {
             return;
         }
         if (context && !context->functions.empty()) {
-            wasmStoreCallbacks(owner, method, std::move(context));
-        } else {
-            wasmClearCallbacks(owner, method);
+            wasmStoreCallbacks(owner, std::move(context));
         }
     }
 };
@@ -1246,8 +1245,7 @@ static void wrap_Processor_SetProgressCallback(CProcessor &self, const emscripte
         callback_ProgressCallback = &wasmCallback_ProgressCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "SetProgressCallback";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     self.SetProgressCallback(callback_ProgressCallback, callbackUserData);
 }
 
@@ -1260,8 +1258,7 @@ static KitchenSink_uint64 wrap_Processor_TransformAll(CProcessor &self, const em
         callback_Callback = &wasmCallback_TransformCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "TransformAll";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     auto result = self.TransformAll(callback_Callback, callbackUserData, converted_Values);
     return result;
 }
@@ -1274,8 +1271,7 @@ static bool wrap_Processor_Notify(CProcessor &self, const emscripten::val& Callb
         callback_Callback = &wasmCallback_DescribeCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "Notify";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     auto result = self.Notify(callback_Callback, callbackUserData);
     return result;
 }
@@ -1288,8 +1284,7 @@ static KitchenSink_uint32 wrap_Processor_Query(CProcessor &self, const emscripte
         callback_Callback = &wasmCallback_QueryCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "Query";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     auto result = self.Query(callback_Callback, callbackUserData, Value);
     return result;
 }
@@ -1307,8 +1302,7 @@ static KitchenSink_uint64 wrap_Processor_TwoCallbacks(CProcessor &self, const em
         callback_Second = &wasmCallback_CheckCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "TwoCallbacks";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     auto result = self.TwoCallbacks(callback_First, callback_Second, callbackUserData, Value);
     return result;
 }
@@ -1321,8 +1315,7 @@ static KitchenSink_uint32 wrap_Processor_NotifyObject(CProcessor &self, const em
         callback_Callback = &wasmCallback_ObjectCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "NotifyObject";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     auto result = self.NotifyObject(callback_Callback, callbackUserData);
     return result;
 }
@@ -1335,10 +1328,7 @@ static void wrap_Processor_AddNamedCallback(CProcessor &self, const std::string&
         callback_Callback = &wasmCallback_TransformCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "AddNamedCallback";
-    callbackKey += '\x1f';
-    callbackKey += Name;
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     self.AddNamedCallback(Name, callback_Callback, callbackUserData);
 }
 
@@ -1350,8 +1340,7 @@ static KitchenSink_uint32 wrap_Processor_LendBuffer(CProcessor &self, const emsc
         callback_Callback = &wasmCallback_MemoryCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "LendBuffer";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     auto result = self.LendBuffer(callback_Callback, callbackUserData);
     return result;
 }
@@ -1648,8 +1637,7 @@ static emscripten::val wrap_Processor_TransformBytes(CProcessor &self, const ems
         callback_Callback = &wasmCallback_BufferCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "TransformBytes";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     emscripten::val output = emscripten::val::object();
     std::vector<KitchenSink_uint8> Output;
     self.TransformBytes(callback_Callback, callbackUserData, converted_Input, Output);
@@ -1666,8 +1654,7 @@ static emscripten::val wrap_Processor_TransformBytesAnnounced(CProcessor &self, 
         callback_Callback = &wasmCallback_BufferCallback;
     }
     [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();
-    std::string callbackKey = "TransformBytesAnnounced";
-    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), callbackKey, std::move(callbackContext));
+    WasmCallbackCommit callbackCommit(static_cast<const void*>(self.handle()), std::move(callbackContext));
     emscripten::val output = emscripten::val::object();
     std::vector<KitchenSink_uint8> Output;
     self.TransformBytesAnnounced(callback_Callback, callbackUserData, converted_Input, Output);

@@ -472,31 +472,31 @@ func GenerateCallbackHelpers(component ComponentDefinition) string {
 
 	var b strings.Builder
 	b.WriteString(`// Holds the JS functions of one call that sets callbacks. It is passed to the library as user data and stays alive
-// until the same method of the same object is called again (callbacks are replaced) or the module ends.
+// until the module ends; ClearCallbacks() releases the JS functions while keeping the context itself alive so a
+// late call from the library finds no function and returns quietly.
 struct WasmCallbackContext {
     std::map<std::string, emscripten::val> functions;
 };
 
-static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbackContext>>& wasmCallbackRegistry() {
-    static std::map<std::pair<const void*, std::string>, std::unique_ptr<WasmCallbackContext>> registry;
+static std::map<const void*, std::vector<std::unique_ptr<WasmCallbackContext>>>& wasmCallbackRegistry() {
+    static std::map<const void*, std::vector<std::unique_ptr<WasmCallbackContext>>> registry;
     return registry;
 }
 
-static void wasmStoreCallbacks(const void* owner, const std::string& method, std::unique_ptr<WasmCallbackContext> context) {
-    wasmCallbackRegistry()[std::make_pair(owner, method)] = std::move(context);
-}
-
-static void wasmClearCallbacks(const void* owner, const std::string& method) {
-    wasmCallbackRegistry().erase(std::make_pair(owner, method));
+static void wasmStoreCallbacks(const void* owner, std::unique_ptr<WasmCallbackContext> context) {
+    wasmCallbackRegistry()[owner].push_back(std::move(context));
 }
 
 // ClearCallbacks() of a JS object: releases the JS functions that were registered through that object. The (small) context
 // itself stays alive, because the library may still hold its address: a late call from the library finds no function and
 // returns quietly, see the trampolines.
 static void wasmReleaseOwnerFunctions(const void* owner) {
-    for (auto& entry : wasmCallbackRegistry()) {
-        if (entry.first.first == owner && entry.second) {
-            entry.second->functions.clear();
+    auto found = wasmCallbackRegistry().find(owner);
+    if (found != wasmCallbackRegistry().end()) {
+        for (auto& context : found->second) {
+            if (context) {
+                context->functions.clear();
+            }
         }
     }
 }
@@ -509,23 +509,22 @@ template <class T> static void wasmClearCallbacksOfGlobal(const T& self) {
     wasmReleaseOwnerFunctions(&self);
 }
 
-// Replaces (or removes) the callbacks of a method after the library call returned. If the call threw, the library keeps
-// the previous callbacks and their user data, so the previous context must stay alive and the new one is dropped.
+// Stores the callbacks of a method after the library call returned. Previous contexts of the same owner are kept
+// alive rather than deleted, because the library may still hold their addresses (for example, per-slot callbacks,
+// factory methods that attach a callback to each created object, or a callback that registers a new callback while
+// running). If the call threw, the new context is dropped without touching existing ones.
 struct WasmCallbackCommit {
     const void* owner;
-    std::string method;
     std::unique_ptr<WasmCallbackContext> context;
     int exceptionsAtStart;
-    WasmCallbackCommit(const void* o, const std::string& m, std::unique_ptr<WasmCallbackContext> c)
-        : owner(o), method(m), context(std::move(c)), exceptionsAtStart(std::uncaught_exceptions()) {}
+    WasmCallbackCommit(const void* o, std::unique_ptr<WasmCallbackContext> c)
+        : owner(o), context(std::move(c)), exceptionsAtStart(std::uncaught_exceptions()) {}
     ~WasmCallbackCommit() {
         if (std::uncaught_exceptions() > exceptionsAtStart) {
             return;
         }
         if (context && !context->functions.empty()) {
-            wasmStoreCallbacks(owner, method, std::move(context));
-        } else {
-            wasmClearCallbacks(owner, method);
+            wasmStoreCallbacks(owner, std::move(context));
         }
     }
 };
@@ -1158,19 +1157,11 @@ func generateMethodWrappers(
 			if usesContext {
 				// The context is handed to the registry when the method returns, but only if the library call succeeded
 				result.WriteString("    [[maybe_unused]] void* callbackUserData = callbackContext->functions.empty() ? nullptr : callbackContext.get();\n")
-				// The registry slot is the library object, the method and the string arguments: a method like AddKeyWrappingCallback(ConsumerID, ...)
-				// keeps one callback per consumer in the library, so every consumer needs its own context
-				result.WriteString(fmt.Sprintf("    std::string callbackKey = \"%s\";\n", method.MethodName))
-				for _, p := range method.Params {
-					if p.ParamType == "string" && (p.ParamPass == "in" || p.ParamPass == "") {
-						result.WriteString(fmt.Sprintf("    callbackKey += '\\x1f';\n    callbackKey += %s;\n", p.ParamName))
-					}
-				}
 				owner := "static_cast<const void*>(self.handle())"
 				if isGlobal {
 					owner = "&self"
 				}
-				result.WriteString(fmt.Sprintf("    WasmCallbackCommit callbackCommit(%s, callbackKey, std::move(callbackContext));\n", owner))
+				result.WriteString(fmt.Sprintf("    WasmCallbackCommit callbackCommit(%s, std::move(callbackContext));\n", owner))
 			} else {
 				result.WriteString("    [[maybe_unused]] void* callbackUserData = nullptr;\n")
 			}
