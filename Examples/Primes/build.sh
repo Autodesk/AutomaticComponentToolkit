@@ -21,4 +21,5 @@ echo "Build and test bindings examples with C++ library"
 ./LibPrimes_component/Examples/Java9/build.sh
 ./LibPrimes_component/Examples/Pascal/build.sh
 ./LibPrimes_component/Examples/Python/build.sh
+./buildSplit.sh
 echo "Build and test are done and successful"
