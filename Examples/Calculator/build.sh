@@ -39,4 +39,10 @@ if command -v python3 >/dev/null 2>&1; then
 else
     echo "Skipping Python example (python3 not found)"
 fi
+
+if command -v cargo >/dev/null 2>&1; then
+    ./Calculator_component/Examples/Rust/build.sh
+else
+    echo "Skipping Rust example (cargo not found)"
+fi
 echo "Build and test are done and successful"

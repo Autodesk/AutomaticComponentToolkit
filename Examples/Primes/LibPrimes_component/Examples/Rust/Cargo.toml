@@ -1,0 +1,11 @@
+[package]
+name = "libprimes_example"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libprimes = { path = "../../Bindings/Rust" }
+
+[[bin]]
+name = "libprimes_example"
+path = "LibPrimes_example.rs"

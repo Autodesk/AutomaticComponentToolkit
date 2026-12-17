@@ -1,0 +1,11 @@
+[package]
+name = "calculator_example"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+calculator = { path = "../../Bindings/Rust" }
+
+[[bin]]
+name = "calculator_example"
+path = "Calculator_example.rs"
