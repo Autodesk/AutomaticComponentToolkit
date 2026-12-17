@@ -60,8 +60,6 @@ public:
 	* Public member functions to implement.
 	*/
 
-	LibUnitTest_uint64 ClassTypeId() override;
-
 	LibUnitTest_double Value() override;
 
 	void SetValue(const LibUnitTest_double dValue) override;

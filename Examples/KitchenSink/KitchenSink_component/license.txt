@@ -1,0 +1,6 @@
+Copyright (C) 2025 Automatic Component Toolkit Developers
+
+All rights reserved.
+This component only exists to exercise bindings.
+
+

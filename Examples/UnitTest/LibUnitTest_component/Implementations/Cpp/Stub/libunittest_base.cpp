@@ -59,8 +59,3 @@ bool CBase::DecRefCount()
 	return false;
 }
 
-LibUnitTest_uint64 CBase::ClassTypeId()
-{
-	return 0; // Base class type ID
-}
-

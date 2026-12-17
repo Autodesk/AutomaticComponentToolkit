@@ -1,5 +1,6 @@
 # Automatic Component Toolkit
-[![Build Status](https://travis-ci.org/Autodesk/AutomaticComponentToolkit.svg?branch=develop)](https://travis-ci.org/Autodesk/AutomaticComponentToolkit)
+[![Build](https://github.com/Autodesk/AutomaticComponentToolkit/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/Autodesk/AutomaticComponentToolkit/actions/workflows/build.yml?query=branch%3Adevelop)
+[![Build ACT examples](https://github.com/Autodesk/AutomaticComponentToolkit/actions/workflows/build_examples.yml/badge.svg?branch=develop)](https://github.com/Autodesk/AutomaticComponentToolkit/actions/workflows/build_examples.yml?query=branch%3Adevelop)
 
 The Automatic Component Toolkit (ACT) is a code generator that takes an instance of an [Interface Description Language](#interface-description-language-idl) file and generates 
 a [thin C89-API](#thin-c89-api), [implementation stubs](#implementation-stubs) and [language bindings](#language-bindings) of your desired software component.
@@ -22,6 +23,8 @@ __Not using ACT for any of these purposes will either make you one of those thre
 ### Interface Description Language (IDL)
 The IDL file defines the types and functions of your API and serves as the source for the automatically generated Code.
 The exact schema of the IDL and explanation of each element is described in [Documentation/IDL.md](Documentation/IDL.md).
+
+Notes on the WebAssembly bindings are in [Documentation/WASM.md](Documentation/WASM.md).
 
 ### Thin C89-API
 A thin C89-API is a C header file that declares all functions, structs, enums and constants exported by your software component. The C89-API unambiguously defines the binary interface (ABI) of the component.
@@ -66,6 +69,7 @@ ACT supports generation of bindings or implementation stubs for C++, C, Pascal, 
 | Python3         | ![](Documentation/images/Tick.png) complete (but not very pythonic) | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | - |
 | Golang         | ![](Documentation/images/Tick.png) mature                  | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | - |
 | NodeJS          | ![](Documentation/images/O.png) partial support            | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |     ?    |      ?      |     -     |         +        | - | - |
+| WebAssembly (Emscripten) | ![](Documentation/images/O.png) partial support | Browser, Node.js | in,out,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | - | - |
 | C#              | ![](Documentation/images/O.png) experimental               | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |      -     |      -      |     -     |         +        | - | - |
 | Java            | ![](Documentation/images/Tick.png) experimental            | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |    in,out  |    in,out   |    in     |         +        | + | - |
 | PHP             | ![](Documentation/images/X.png) not implemented            | Win, Linux, MacOS | -         | -             |       -       |       -       |      -        |       -    |      -      |     -     |         -        | - | - |
@@ -76,10 +80,11 @@ ACT supports generation of bindings or implementation stubs for C++, C, Pascal, 
 | C++            | ![](Documentation/images/Tick.png) mature             | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   | in        | +          | +         | + |
 | Pascal         | ![](Documentation/images/Tick.png) mature             | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   | in        | -          | +         | + |
 
-
 ## Example
 A complete example of the implementation and usage of an ACT component can be found in [Examples/Primes](Examples/Primes).
 This folder also contains a complete [Tutorial](Examples/Primes/Tutorial.md) to set up this example project.
+
+[Examples/KitchenSink](Examples/KitchenSink) is a deliberately artificial component that uses every construct of the IDL: all types in every direction, structs, arrays, class hierarchies, callbacks and more. It is not meant to be a model for a real library, but it is a good resource for building and testing language bindings and for reproducing binding issues.
 
 ## Background: the hourglass pattern-API for shared software components
 A very clean approach to creating software components is the hourglass pattern for APIs.
