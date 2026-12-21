@@ -12,6 +12,7 @@ Abstract: This is a stub class definition of CStringReturner
 #include "libthreadsafe_interfaceexception.hpp"
 
 // Include custom headers here.
+#include <algorithm>
 
 
 using namespace LibThreadSafe::Impl;

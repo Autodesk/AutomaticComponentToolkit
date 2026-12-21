@@ -95,6 +95,14 @@ func createComponent(component ComponentDefinition, outfolderBase string, bindin
 				return err
 			}
 		}
+		hasWASM, hasCpp := false, false
+		for _, b := range component.BindingList.Bindings {
+			hasWASM = hasWASM || b.Language == "WASM"
+			hasCpp = hasCpp || b.Language == "Cpp"
+		}
+		if hasWASM && !hasCpp {
+			return fmt.Errorf("the WASM binding wraps the generated C++ implicit binding, so the component definition must also contain a binding with language=\"Cpp\"")
+		}
 		for bindingindex := 0; bindingindex < len(component.BindingList.Bindings); bindingindex++ {
 			binding := component.BindingList.Bindings[bindingindex]
 			indentString := getIndentationString(binding.Indentation)

@@ -20,11 +20,6 @@ using namespace LibUnitTest::Impl;
  Class definition of CTestClass 
 **************************************************************************************************************************/
 
-LibUnitTest_uint64 CTestClass::ClassTypeId()
-{
-	return 1; // TestClass type ID
-}
-
 LibUnitTest_double CTestClass::Value()
 {
 	return m_Value;
