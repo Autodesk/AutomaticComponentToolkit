@@ -379,6 +379,8 @@ impl Base {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.libthreadsafe_acquireinstance)(handle);
@@ -537,6 +539,8 @@ impl StringReturner {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.libthreadsafe_acquireinstance)(handle);
@@ -636,6 +640,8 @@ impl SoftStringReturner {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.libthreadsafe_acquireinstance)(handle);
@@ -707,10 +713,6 @@ pub struct StrictStringReturner {
   parent: Base,
 }
 
-// This class is declared with threadsafetyoption="strict", so the library locks its methods.
-unsafe impl Send for StrictStringReturner {}
-unsafe impl Sync for StrictStringReturner {}
-
 impl std::ops::Deref for StrictStringReturner {
   type Target = Base;
 
@@ -740,6 +742,8 @@ impl StrictStringReturner {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.libthreadsafe_acquireinstance)(handle);

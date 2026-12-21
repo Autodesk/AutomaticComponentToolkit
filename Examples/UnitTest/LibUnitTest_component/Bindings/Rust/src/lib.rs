@@ -386,6 +386,8 @@ impl Base {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.libunittest_acquireinstance)(handle);
@@ -512,6 +514,8 @@ impl TestClass {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.libunittest_acquireinstance)(handle);

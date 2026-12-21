@@ -349,6 +349,8 @@ impl Base {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -507,6 +509,8 @@ impl Animal {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -636,6 +640,8 @@ impl Mammal {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -731,6 +737,8 @@ impl Reptile {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -826,6 +834,8 @@ impl Giraffe {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -898,6 +908,8 @@ impl Tiger {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -979,6 +991,8 @@ impl Snake {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -1051,6 +1065,8 @@ impl Turtle {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -1123,6 +1139,8 @@ impl AnimalIterator {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);
@@ -1238,6 +1256,8 @@ impl Zoo {
   ///
   /// # Safety
   /// The handle has to be a valid handle of this class that belongs to the library behind `wrapper`.
+  /// The caller must ensure no other thread concurrently modifies the instance's reference count unless
+  /// the library's reference counting is thread-safe.
   pub unsafe fn from_borrowed(wrapper: &Wrapper, handle: Handle) -> Result<Self> {
     let inner = &wrapper.inner;
     let code = (inner.api.rtti_acquireinstance)(handle);

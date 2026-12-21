@@ -1183,6 +1183,7 @@ func buildCPPStubClass(component ComponentDefinition, class ComponentDefinitionC
 			stubheaderw.Writeln("#include \"%s_interfaces.hpp\"", BaseName)
 		}
 		if (component.isBaseClass(class)) {
+			stubheaderw.Writeln("#include <atomic>")
 			stubheaderw.Writeln("#include <vector>")
 			stubheaderw.Writeln("#include <list>")
 			stubheaderw.Writeln("#include <memory>")
@@ -1228,7 +1229,7 @@ func buildCPPStubClass(component ComponentDefinition, class ComponentDefinitionC
 		
 		if (component.isBaseClass(class)) {
 			stubheaderw.Writeln("  std::unique_ptr<std::string> m_pLastError;")
-			stubheaderw.Writeln("  uint32_t m_nReferenceCount = 1;")			
+			stubheaderw.Writeln("  std::atomic<uint32_t> m_nReferenceCount{1};")
 			stubheaderw.Writeln("")
 		}
 		stubheaderw.Writeln("  /**")
@@ -1289,10 +1290,9 @@ func buildCPPStubClass(component ComponentDefinition, class ComponentDefinitionC
 			implementations[2] = append(implementations[2], "}")
 			implementations[2] = append(implementations[2], "*m_pLastError = sErrorMessage;")
 
-			implementations[3] = append(implementations[3], "++m_nReferenceCount;")
+			implementations[3] = append(implementations[3], "m_nReferenceCount.fetch_add(1, std::memory_order_relaxed);")
 
-			implementations[4] = append(implementations[4], "m_nReferenceCount--;")
-			implementations[4] = append(implementations[4], "if (!m_nReferenceCount) {")
+			implementations[4] = append(implementations[4], "if (m_nReferenceCount.fetch_sub(1, std::memory_order_acq_rel) == 1) {")
 			implementations[4] = append(implementations[4], "  delete this;")
 			implementations[4] = append(implementations[4], "  return true;")
 			implementations[4] = append(implementations[4], "}")

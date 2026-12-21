@@ -45,7 +45,7 @@ fn main() -> libprimes::Result<()> {
 }
 ```
 
-* Function names are snake case (`GetPrimeFactors` becomes `get_prime_factors`). Names that are keywords in Rust get a trailing underscore.
+* Function names are snake case (`GetPrimeFactors` becomes `get_prime_factors`). Names that are keywords in Rust get a trailing underscore. IDL type or method names that collide with generated crate items (such as `Result`, `Error`, `Wrapper`, `Handle`, `Class`, `new`, `handle`, `is`, `downcast`, `into_kind`) are rejected during code generation.
 * `return` and `out` parameters are returned: a single value as is, several as a tuple. Every call returns `Result<T>`.
 * Instances are released when they are dropped. They keep the library loaded for as long as any of them is alive.
 * Strings are `&str` in and `String` out; arrays are slices in and `Vec` out.
@@ -80,7 +80,7 @@ These need a `classtypeidmethod` in the IDL.
 
 ## Threads
 
-Only classes declared with `threadsafetyoption="strict"` are `Send` and `Sync`; the library protects such instances for every call. Classes with `soft` or `none` are neither `Send` nor `Sync`.
+Class instances are neither `Send` nor `Sync`: ACT's C ABI does not guarantee thread-safe reference counting (`AcquireInstance`/`ReleaseInstance` are not guaranteed atomic across existing C++ stubs and Pascal implementations) or locking on `Base` methods across all implementations. Methods on classes declared with `threadsafetyoption="strict"` or `threadsafetyoption="soft"` still acquire the instance lock, matching the C++ dynamic binding.
 
 ## Callbacks
 
@@ -97,7 +97,7 @@ writer.set_progress_callback(move |progress, _identifier| {
 
 * Parameters of the function type become closure arguments (strings as `&str`, arrays as slices, enumerations checked, classes as borrowed references). `out` and `return` parameters become the return value of the closure, a tuple if there are several.
 * The closure has to be `Send + 'static`. Several callbacks of one method share state through an `Arc<Mutex<..>>`.
-* Registered closures are kept alive until the wrapper and all instances created from it are dropped, so replacing a callback (even from inside a running callback) does not free the previous callback state while the library may still be using it. Do not capture the `Wrapper` or class instances in the closure, as that would create a reference cycle keeping the library loaded.
+* ACT's IDL does not distinguish callbacks that the library retains (setters, factories) from callbacks only invoked during the call, so **every** call to a closure-taking method keeps its closure state alive in the `Wrapper` until the wrapper and all instances created from it are dropped. This prevents use-after-free when a callback is replaced (even from inside a running callback), but means calling a closure-taking method in a loop accumulates one closure state per call until the wrapper is dropped. For hot loops or short-lived synchronous callbacks, use the `unsafe` `<name>_raw` variant instead. Do not capture the `Wrapper` or class instances in a closure, as that creates a reference cycle that keeps the library from ever unloading.
 * The library may call the closure from any thread. Calls of one callback are serialised, so the closure must not cause the same callback to be called again while it runs.
 * A panic in the closure aborts the process, because it cannot unwind through the library.
 
