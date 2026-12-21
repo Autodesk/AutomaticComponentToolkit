@@ -13,6 +13,7 @@
 		<binding language="CppDynamic" indentation="tabs" />
 		<binding language="Pascal" indentation="4spaces" />
 		<binding language="Python" indentation="tabs" />
+		<binding language="Rust" indentation="2spaces" />
 	</bindings>
 	<implementations>
 		<implementation language="Cpp" indentation="tabs" classidentifier="" stubidentifier=""/>

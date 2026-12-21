@@ -22,6 +22,7 @@ echo "Build and test bindings examples with C++ library"
 ./Calculation_component/Examples/Cpp/build.sh
 ./Calculation_component/Examples/CppDynamic/build.sh
 ./Calculation_component/Examples/Python/build.sh
+./Calculation_component/Examples/Rust/build.sh
 ./Calculation_component/Examples/Pascal/build.sh
 ./Calculation_component/Examples/Java9/build.sh
 
