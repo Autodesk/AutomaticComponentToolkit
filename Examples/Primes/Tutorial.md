@@ -497,12 +497,12 @@ void CSieveCalculator::Calculate()
 	for (LibPrimes_uint64 i = 2; i <= sqrtValue; i++) {
 		if (!strikenOut[i]) {
 			primes.push_back(i);
-			for (LibPrimes_uint64 j = i * i; j < m_value; j += i) {
+			for (LibPrimes_uint64 j = i * i; j <= m_value; j += i) {
 				strikenOut[j] = true;
 			}
 		}
 	}
-	for (LibPrimes_uint64 i = sqrtValue; i <= m_value; i++) {
+	for (LibPrimes_uint64 i = sqrtValue + 1; i <= m_value; i++) {
 		if (!strikenOut[i]) {
 			primes.push_back(i);
 		}
