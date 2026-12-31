@@ -396,8 +396,6 @@ func buildJavaClass(component ComponentDefinition, w LanguageWriter, indent stri
 	}
 	w.Writeln("")
 	w.Writeln("import java.nio.charset.StandardCharsets;");
-	w.Writeln("import java.util.Arrays;")
-	w.Writeln("import java.util.List;")
 	w.Writeln("")
 	if component.isBaseClass(class) {
 		w.Writeln("public class %s {", class.ClassName)
@@ -439,6 +437,7 @@ func buildJavaClass(component ComponentDefinition, w LanguageWriter, indent stri
 		w.Writeln("    return mHandle;")
 		w.Writeln("  }")
 		w.Writeln("  ")
+		writeJavaClearCallbacks(component, w, "mWrapper.", "mHandle")
 		if version >= 9 {
 			w.Writeln("  protected static class InstanceReleaser implements Runnable{")
 			w.Writeln("  ")
@@ -600,6 +599,10 @@ func writeJavaClassMethodImplementation(method ComponentDefinitionMethod, w Lang
 					ArrayType = "byte"
 					Value = "(byte)(" + MakeFirstLowerCase(param.ParamName) + "[i] ? 1 : 0)"
 				}
+				if param.ParamClass == "uint16" {
+					ArrayType = "short"
+					Value = "(short) " + Value
+				}
 
 				initCommands = append(initCommands, fmt.Sprintf("Pointer buffer%s = new Memory(Math.max(1, %d * %s.length));", param.ParamName, ElementBytes, MakeFirstLowerCase(param.ParamName)))
 				initCommands = append(initCommands, fmt.Sprintf("for (int i = 0; i < %s.length; i++) {", MakeFirstLowerCase(param.ParamName)))
@@ -624,6 +627,11 @@ func writeJavaClassMethodImplementation(method ComponentDefinitionMethod, w Lang
 				initCallParameters = initCallParameters + "buffer" + param.ParamName
 
 			case "functiontype":
+				instanceHandle := "mHandle"
+				if isGlobal {
+					instanceHandle = "null"
+				}
+				initCommands = append(initCommands, fmt.Sprintf("%skeepCallback(%s, %s);", wrapperCallPrefix, instanceHandle, MakeFirstLowerCase(param.ParamName)))
 				callFunctionParameters = callFunctionParameters + MakeFirstLowerCase(param.ParamName)
 				initCallParameters = initCallParameters + MakeFirstLowerCase(param.ParamName)
 
@@ -654,7 +662,7 @@ func writeJavaClassMethodImplementation(method ComponentDefinitionMethod, w Lang
 				initCommands = append(initCommands, fmt.Sprintf("Pointer buffer%s = new Memory(%d);", param.ParamName, bytes))
 				callFunctionParameters = callFunctionParameters + "buffer" + param.ParamName
 				initCallParameters = initCallParameters + "buffer" + param.ParamName
-				ReturnItem.ParamValue = fmt.Sprintf("buffer%s.get%s(0);", param.ParamName, MakeFirstUpperCase(PlainParamTypeName))
+				ReturnItem.ParamValue = getJavaMemoryRead(param.ParamType, "buffer"+param.ParamName, "0") + ";"
 				ReturnTuple = append(ReturnTuple, ReturnItem)
 
 			case "string":
@@ -722,6 +730,12 @@ func writeJavaClassMethodImplementation(method ComponentDefinitionMethod, w Lang
 					resultCommands = append(resultCommands, fmt.Sprintf("  %s[i] = bytes%s[i] != (byte) 0;", MakeFirstLowerCase(param.ParamName), param.ParamName))
 					resultCommands = append(resultCommands, "}")
 					ReturnItem.ParamValue = MakeFirstLowerCase(param.ParamName) + ";"
+				} else if param.ParamClass == "uint16" {
+					resultCommands = append(resultCommands, fmt.Sprintf("%s %s[] = new %s[(int)count%s];", ArrayType, MakeFirstLowerCase(param.ParamName), ArrayType, param.ParamName))
+					resultCommands = append(resultCommands, fmt.Sprintf("for (int i = 0; i < (int)count%s; i++) {", param.ParamName))
+					resultCommands = append(resultCommands, fmt.Sprintf("  %s[i] = %s;", MakeFirstLowerCase(param.ParamName), getJavaMemoryRead(param.ParamClass, "buffer"+param.ParamName, "2 * i")))
+					resultCommands = append(resultCommands, "}")
+					ReturnItem.ParamValue = MakeFirstLowerCase(param.ParamName) + ";"
 				} else {
 					ReturnItem.ParamValue = fmt.Sprintf("buffer%s.get%sArray(0, (int)count%s);", param.ParamName, MakeFirstUpperCase(ArrayType), param.ParamName)
 				}
@@ -761,6 +775,7 @@ func writeJavaClassMethodImplementation(method ComponentDefinitionMethod, w Lang
 				}
 				initCommands = append(initCommands, "Pointer buffer" + param.ParamName + " = new Memory(8);")
 				callFunctionParameters = callFunctionParameters + "buffer" + param.ParamName
+				initCallParameters = initCallParameters + "buffer" + param.ParamName
 				resultCommands = append(resultCommands, fmt.Sprintf("Pointer value%s = buffer%s.getPointer(0);", param.ParamName, param.ParamName))
 				resultCommands = append(resultCommands, fmt.Sprintf("%s %s = null;", theParamClass, MakeFirstLowerCase(param.ParamName)))
 				if param.ParamType == "class" {
@@ -854,8 +869,6 @@ func buildJavaStruct(component ComponentDefinition, w LanguageWriter, indent str
 	w.Writeln("import com.sun.jna.Memory;")
 	w.Writeln("import com.sun.jna.Pointer;")
 	w.Writeln("")
-	w.Writeln("import java.util.Arrays;")
-	w.Writeln("import java.util.List;")
 	w.Writeln("")
 	w.Writeln("public class %s {", structinfo.Name)
 	w.Writeln("")
@@ -895,31 +908,25 @@ func buildJavaStruct(component ComponentDefinition, w LanguageWriter, indent str
 	w.Writeln("  public void readFromPointer(Pointer p, long offset) {");
 	for j := 0; j < len(structinfo.Members); j++ {
 		element := structinfo.Members[j]
-		boolSuffix := ""
-
-		fieldType, bytes, err := getJavaParameterType(element.Type, component.NameSpace, "", "in", true)
+		_, bytes, err := getJavaParameterType(element.Type, component.NameSpace, "", "in", true)
 		if err != nil {
 			return err
-		}
-		if element.Type == "bool" {
-			boolSuffix = " != 0"
-			fieldType = "byte"
 		}
 
 		if element.Rows > 0 {
 			for k := 0; k < element.Rows; k++ {
 				if element.Columns > 0 {
 					for l := 0; l < element.Columns; l++ {
-						w.Writeln("    %s[%d][%d] = p.get%s(offset + %d)%s;", element.Name, k, l, MakeFirstUpperCase(fieldType), byteSum, boolSuffix)
+						w.Writeln("    %s[%d][%d] = %s;", element.Name, k, l, getJavaMemoryRead(element.Type, "p", fmt.Sprintf("offset + %d", byteSum)))
 						byteSum = byteSum + bytes;
 					}
 				} else {
-					w.Writeln("    %s[%d] = p.get%s(offset + %d)%s;", element.Name, k, MakeFirstUpperCase(fieldType), byteSum, boolSuffix)
+					w.Writeln("    %s[%d] = %s;", element.Name, k, getJavaMemoryRead(element.Type, "p", fmt.Sprintf("offset + %d", byteSum)))
 					byteSum = byteSum + bytes;
 				}
 			}
 		} else {
-			w.Writeln("    %s = p.get%s(offset + %d)%s;", element.Name, MakeFirstUpperCase(fieldType), byteSum, boolSuffix)
+			w.Writeln("    %s = %s;", element.Name, getJavaMemoryRead(element.Type, "p", fmt.Sprintf("offset + %d", byteSum)))
 			byteSum = byteSum + bytes;
 		}
 	}
@@ -931,30 +938,25 @@ func buildJavaStruct(component ComponentDefinition, w LanguageWriter, indent str
 	w.Writeln("  public void writeToPointer(Pointer p, long offset) {");
 	for j := 0; j < len(structinfo.Members); j++ {
 		element := structinfo.Members[j]
-		value := element.Name
-		fieldType, bytes, err := getJavaParameterType(element.Type, component.NameSpace, "", "in", true)
+		_, bytes, err := getJavaParameterType(element.Type, component.NameSpace, "", "in", true)
 		if err != nil {
 			return err
-		}
-		if element.Type == "bool" {
-			value = "(byte) (" + element.Name + " ? 1 : 0)"
-			fieldType = "byte"
 		}
 
 		if element.Rows > 0 {
 			for k := 0; k < element.Rows; k++ {
 				if element.Columns > 0 {
 					for l := 0; l < element.Columns; l++ {
-						w.Writeln("    p.set%s(offset + %d, %s[%d][%d]);", MakeFirstUpperCase(fieldType), byteSum, value, k, l, )
+						w.Writeln("    %s;", getJavaMemoryWrite(element.Type, "p", fmt.Sprintf("offset + %d", byteSum), fmt.Sprintf("%s[%d][%d]", element.Name, k, l)))
 						byteSum = byteSum + bytes;
 					}
 				} else {
-					w.Writeln("    p.set%s(offset + %d, %s[%d]);", MakeFirstUpperCase(fieldType), byteSum, value, k, )
+					w.Writeln("    %s;", getJavaMemoryWrite(element.Type, "p", fmt.Sprintf("offset + %d", byteSum), fmt.Sprintf("%s[%d]", element.Name, k)))
 					byteSum = byteSum + bytes;
 				}
 			}
 		} else {
-			w.Writeln("    p.set%s(offset + %d, %s);", MakeFirstUpperCase(fieldType), byteSum, value)
+			w.Writeln("    %s;", getJavaMemoryWrite(element.Type, "p", fmt.Sprintf("offset + %d", byteSum), element.Name))
 			byteSum = byteSum + bytes;
 		}
 	}
@@ -1058,6 +1060,10 @@ func buildJavaWrapper(component ComponentDefinition, w LanguageWriter, indent st
 		w.Writeln("")
 	}
 
+	if err := writeJavaTypedCallbacks(component, w); err != nil {
+		return err
+	}
+
 	// Write wrapper functions
 	for j:=0; j<len(component.Global.Methods); j++ {
 		method := component.Global.Methods[j]
@@ -1124,6 +1130,9 @@ func buildJavaWrapper(component ComponentDefinition, w LanguageWriter, indent st
 		}
 	}
 	w.Writeln("  protected void checkError(%s instance, int errorCode) throws %sException {", component.Global.BaseClassName, NameSpace)
+	if len(component.Functions) > 0 {
+		w.Writeln("    throwCallbackException();")
+	}
 	w.Writeln("    if (instance != null && instance.mWrapper != this) {")
 	w.Writeln("      throw new %sException(%sException.%s_ERROR_INVALIDCAST, \"invalid wrapper call\");", NameSpace, NameSpace, strings.ToUpper(NameSpace))
 	w.Writeln("    }")
@@ -1268,6 +1277,324 @@ func buildJavaWrapper(component ComponentDefinition, w LanguageWriter, indent st
 	w.Writeln("}")
 	w.Writeln("")
 
+	return nil
+}
+
+// getJavaMemoryRead returns the expression that reads a value from native memory.
+func getJavaMemoryRead(paramType string, pointer string, offset string) string {
+	switch paramType {
+	case "bool":
+		return fmt.Sprintf("%s.getByte(%s) != 0", pointer, offset)
+	case "uint16":
+		// getChar reads a wchar_t, which has 4 bytes on most platforms
+		return fmt.Sprintf("(char) %s.getShort(%s)", pointer, offset)
+	}
+	javaType, _, _ := getJavaParameterType(paramType, "", "", "in", true)
+	return fmt.Sprintf("%s.get%s(%s)", pointer, MakeFirstUpperCase(javaType), offset)
+}
+
+// getJavaMemoryWrite returns the statement that writes a value to native memory.
+func getJavaMemoryWrite(paramType string, pointer string, offset string, value string) string {
+	switch paramType {
+	case "bool":
+		return fmt.Sprintf("%s.setByte(%s, (byte) (%s ? 1 : 0))", pointer, offset, value)
+	case "uint16":
+		return fmt.Sprintf("%s.setShort(%s, (short) %s)", pointer, offset, value)
+	}
+	javaType, _, _ := getJavaParameterType(paramType, "", "", "in", true)
+	return fmt.Sprintf("%s.set%s(%s, %s)", pointer, MakeFirstUpperCase(javaType), offset, value)
+}
+
+// isJavaTypedCallbackSupported returns whether there is a typed interface for the function type.
+func isJavaTypedCallbackSupported(component ComponentDefinition, functionType ComponentDefinitionFunctionType) bool {
+	for _, param := range functionType.Params {
+		if strings.Contains(param.ParamClass, ":") {
+			return false
+		}
+		switch param.ParamType {
+		case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "single", "double", "bool", "pointer", "string", "enum", "struct", "structarray", "basicarray":
+		case "class", "optionalclass":
+			if param.ParamPass != "in" || component.Global.AcquireMethod == "" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func writeJavaClearCallbacks(component ComponentDefinition, w LanguageWriter, wrapperPrefix string, handle string) {
+	if len(component.Functions) == 0 {
+		return
+	}
+	w.Writeln("  /**")
+	w.Writeln("   * Releases the typed callbacks that were passed to this object. The library must not call them any more.")
+	w.Writeln("   */")
+	w.Writeln("  public void clearTypedCallbacks() {")
+	w.Writeln("    %sreleaseCallbacks(%s);", wrapperPrefix, handle)
+	w.Writeln("  }")
+	w.Writeln("")
+}
+
+// writeJavaTypedCallbacks writes an interface with Java types for each function type, and the method that turns it into a callback for the library.
+func writeJavaTypedCallbacks(component ComponentDefinition, w LanguageWriter) error {
+	if len(component.Functions) == 0 {
+		return nil
+	}
+	NameSpace := component.NameSpace
+	w.Writelns("  ", strings.Split(`// Marks the callbacks that are created from a typed interface
+private interface TypedCallback {
+}
+
+// JNA does not keep callbacks alive, and only clearTypedCallbacks knows when the library does not use them any more
+private final java.util.Map<Pointer, java.util.Set<Callback>> mCallbacks = new java.util.HashMap<>();
+
+// An exception must not pass through the library, so it is thrown again when the library returns
+private static final ThreadLocal<Throwable> mCallbackException = new ThreadLocal<>();
+
+protected void keepCallback(Pointer handle, Callback callback) {
+  if (callback instanceof TypedCallback) {
+    synchronized (mCallbacks) {
+      mCallbacks.computeIfAbsent(handle, key -> java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>())).add(callback);
+    }
+  }
+}
+
+protected void releaseCallbacks(Pointer handle) {
+  synchronized (mCallbacks) {
+    mCallbacks.remove(handle);
+  }
+}
+
+private static void storeCallbackException(Throwable exception) {
+  if (mCallbackException.get() == null) {
+    mCallbackException.set(exception);
+  }
+}
+
+private static void throwCallbackException() throws `+NameSpace+`Exception {
+  Throwable exception = mCallbackException.get();
+  if (exception == null) {
+    return;
+  }
+  mCallbackException.remove();
+  if (exception instanceof `+NameSpace+`Exception) {
+    throw (`+NameSpace+`Exception) exception;
+  }
+  if (exception instanceof Error) {
+    throw (Error) exception;
+  }
+  throw (RuntimeException) exception;
+}
+
+private static void writeCallbackString(String value, int size, Pointer needed, Pointer buffer) {
+  byte[] bytes = (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
+  if (needed != null) {
+    needed.setInt(0, bytes.length + 1);
+  }
+  if (buffer != null && size > 0) {
+    int length = Math.min(bytes.length, size - 1);
+    buffer.write(0, bytes, 0, length);
+    buffer.setByte(length, (byte) 0);
+  }
+}
+`, "\n"))
+	writeJavaClearCallbacks(component, w, "", "null")
+	for _, functionType := range component.Functions {
+		if !isJavaTypedCallbackSupported(component, functionType) {
+			continue
+		}
+		if err := writeJavaTypedCallback(component, functionType, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeJavaTypedCallback(component ComponentDefinition, functionType ComponentDefinitionFunctionType, w LanguageWriter) error {
+	NameSpace := component.NameSpace
+	name := functionType.FunctionName
+	nativeParameters := []string{}
+	typedParameters := []string{}
+	arguments := []string{}
+	defaults := []string{}
+	before := []string{}
+	after := []string{}
+	resultMembers := []string{}
+	comments := []string{}
+	resultType := "void"
+	resultCount := 0
+	for _, param := range functionType.Params {
+		if param.ParamPass != "in" {
+			resultCount++
+		}
+	}
+
+	for _, param := range functionType.Params {
+		nativeParams, err := generatePlainJavaParameter(param, "", name, NameSpace)
+		if err != nil {
+			return err
+		}
+		for _, nativeParam := range nativeParams {
+			nativeParameters = append(nativeParameters, nativeParam.ParamType+" "+nativeParam.ParamName)
+		}
+		typedType, _, err := getJavaParameterType(param.ParamType, NameSpace, param.ParamClass, "in", false)
+		if err != nil {
+			return err
+		}
+		native := nativeParams[0].ParamName
+		value := "value" + param.ParamName
+		elementBytes := 0
+		if param.ParamType == "basicarray" {
+			_, elementBytes, err = getJavaParameterType(param.ParamClass, NameSpace, "", "in", true)
+			if err != nil {
+				return err
+			}
+		}
+
+		if param.ParamPass == "in" {
+			comments = append(comments, fmt.Sprintf(" * @param %s %s", MakeFirstLowerCase(param.ParamName), sanitizeCommentText(param.ParamDescription, "*/")))
+			typedParameters = append(typedParameters, typedType+" "+MakeFirstLowerCase(param.ParamName))
+			arguments = append(arguments, value)
+			switch param.ParamType {
+			case "string":
+				before = append(before, fmt.Sprintf("String %s = %s == null ? \"\" : %s.getString(0, \"UTF-8\");", value, native, native))
+			case "enum":
+				before = append(before, fmt.Sprintf("%s %s = EnumConversion.convertConstTo%s(%s);", typedType, value, param.ParamClass, native))
+			case "struct":
+				before = append(before,
+					fmt.Sprintf("%s %s = new %s();", typedType, value, typedType),
+					fmt.Sprintf("if (%s != null) {", native),
+					fmt.Sprintf("  %s.readFromPointer(%s, 0);", value, native),
+					"}")
+			case "basicarray", "structarray":
+				buffer := nativeParams[1].ParamName
+				before = append(before,
+					fmt.Sprintf("%s %s = new %s[%s == null ? 0 : %s];", typedType, value, strings.TrimSuffix(typedType, "[]"), buffer, native),
+					fmt.Sprintf("for (int i = 0; i < %s.length; i++) {", value))
+				if param.ParamType == "structarray" {
+					before = append(before, fmt.Sprintf("  %s[i] = new %s();", value, param.ParamClass), fmt.Sprintf("  %s[i].readFromPointer(%s, (long) i * %s.SIZE);", value, buffer, param.ParamClass))
+				} else {
+					before = append(before, fmt.Sprintf("  %s[i] = %s;", value, getJavaMemoryRead(param.ParamClass, buffer, fmt.Sprintf("(long) i * %d", elementBytes))))
+				}
+				before = append(before, "}")
+			case "class", "optionalclass":
+				before = append(before,
+					fmt.Sprintf("%s %s = null;", typedType, value),
+					fmt.Sprintf("if (%s != null) {", native),
+					"  // The object releases its handle, so it needs its own reference",
+					fmt.Sprintf("  checkError(null, %s_%s.invokeInt(new java.lang.Object[]{%s}));", strings.ToLower(NameSpace), strings.ToLower(component.Global.AcquireMethod), native),
+					fmt.Sprintf("  %s = PolymorphicFactory(%s, %s.class);", value, native, typedType),
+					"}")
+			default:
+				before = append(before, fmt.Sprintf("%s %s = %s;", typedType, value, native))
+			}
+			continue
+		}
+
+		if resultCount == 1 {
+			resultType = typedType
+			comments = append(comments, " * @return "+sanitizeCommentText(param.ParamDescription, "*/"))
+			after = append(after, fmt.Sprintf("%s %s = typedResult;", typedType, value))
+		} else {
+			resultType = name + "Result"
+			resultMembers = append(resultMembers, "/**", " * "+sanitizeCommentText(param.ParamDescription, "*/"), " */", fmt.Sprintf("public %s %s;", typedType, param.ParamName), "")
+			after = append(after, fmt.Sprintf("%s %s = typedResult.%s;", typedType, value, param.ParamName))
+		}
+		switch param.ParamType {
+		case "string":
+			writeString := fmt.Sprintf("writeCallbackString(%%s, %s, %s, %s);", native, nativeParams[1].ParamName, nativeParams[2].ParamName)
+			defaults = append(defaults, fmt.Sprintf(writeString, "\"\""))
+			after = append(after, fmt.Sprintf(writeString, value))
+		case "basicarray", "structarray":
+			needed, buffer := nativeParams[1].ParamName, nativeParams[2].ParamName
+			writeElement := ""
+			if param.ParamType == "structarray" {
+				writeElement = fmt.Sprintf("%s[i].writeToPointer(%s, (long) i * %s.SIZE);", value, buffer, param.ParamClass)
+			} else {
+				writeElement = getJavaMemoryWrite(param.ParamClass, buffer, fmt.Sprintf("(long) i * %d", elementBytes), value+"[i]") + ";"
+			}
+			defaults = append(defaults, fmt.Sprintf("if (%s != null) {", needed), fmt.Sprintf("  %s.setLong(0, 0);", needed), "}")
+			after = append(after,
+				fmt.Sprintf("if (%s != null) {", value),
+				fmt.Sprintf("  if (%s != null) {", needed),
+				fmt.Sprintf("    %s.setLong(0, %s.length);", needed, value),
+				"  }",
+				fmt.Sprintf("  for (int i = 0; %s != null && i < Math.min(%s.length, %s); i++) {", buffer, value, native),
+				"    "+writeElement,
+				"  }",
+				"}")
+		case "struct":
+			defaults = append(defaults, fmt.Sprintf("if (%s != null) {", native), fmt.Sprintf("  %s.clear(%s.SIZE);", native, param.ParamClass), "}")
+			after = append(after, fmt.Sprintf("if (%s != null && %s != null) {", native, value), fmt.Sprintf("  %s.writeToPointer(%s, 0);", value, native), "}")
+		case "enum":
+			defaults = append(defaults, fmt.Sprintf("if (%s != null) {", native), fmt.Sprintf("  %s.setInt(0, 0);", native), "}")
+			after = append(after, fmt.Sprintf("if (%s != null && %s != null) {", native, value), fmt.Sprintf("  %s.setInt(0, EnumConversion.convert%sToConst(%s));", native, param.ParamClass, value), "}")
+		default:
+			_, bytes, err := getJavaParameterType(param.ParamType, NameSpace, "", "in", true)
+			if err != nil {
+				return err
+			}
+			defaults = append(defaults, fmt.Sprintf("if (%s != null) {", native), fmt.Sprintf("  %s.clear(%d);", native, bytes), "}")
+			after = append(after, fmt.Sprintf("if (%s != null) {", native), fmt.Sprintf("  %s;", getJavaMemoryWrite(param.ParamType, native, "0", value)), "}")
+		}
+	}
+
+	if len(resultMembers) > 0 {
+		w.Writeln("  public static class %sResult {", name)
+		w.Writelns("    ", resultMembers)
+		w.Writeln("  }")
+		w.Writeln("")
+	}
+	w.Writeln("  /**")
+	w.Writeln("   * %s", sanitizeCommentText(functionType.FunctionDescription, "*/"))
+	w.Writeln("   * Pass it to create%s.", name)
+	w.Writeln("   */")
+	w.Writeln("  @FunctionalInterface")
+	w.Writeln("  public interface %sFunction {", name)
+	w.Writeln("    /**")
+	w.Writelns("    ", comments)
+	w.Writeln("     * @throws %sException is thrown again by the method that called the library", NameSpace)
+	w.Writeln("     */")
+	w.Writeln("    %s call(%s) throws %sException;", resultType, strings.Join(typedParameters, ", "), NameSpace)
+	w.Writeln("  }")
+	w.Writeln("")
+	w.Writeln("  /**")
+	w.Writeln("   * Creates a callback for the library from a function with Java types.")
+	w.Writeln("   *")
+	w.Writeln("   * @param typedFunction the function, can be null")
+	w.Writeln("   * @return the callback")
+	w.Writeln("   */")
+	w.Writeln("  public %s create%s(%sFunction typedFunction) {", name, name, name)
+	w.Writeln("    if (typedFunction == null) {")
+	w.Writeln("      return null;")
+	w.Writeln("    }")
+	w.Writeln("    class Typed%s implements %s, TypedCallback {", name, name)
+	w.Writeln("      @Override")
+	w.Writeln("      public void %s(%s) {", MakeFirstLowerCase(name), strings.Join(nativeParameters, ", "))
+	w.Writelns("        ", defaults)
+	w.Writeln("        try {")
+	w.Writelns("          ", before)
+	call := fmt.Sprintf("typedFunction.call(%s);", strings.Join(arguments, ", "))
+	if resultCount > 0 {
+		call = resultType + " typedResult = " + call
+	}
+	w.Writeln("          %s", call)
+	if resultCount > 1 {
+		w.Writeln("          if (typedResult == null) {")
+		w.Writeln("            return;")
+		w.Writeln("          }")
+	}
+	w.Writelns("          ", after)
+	w.Writeln("        } catch (Throwable exception) {")
+	w.Writeln("          storeCallbackException(exception);")
+	w.Writeln("        }")
+	w.Writeln("      }")
+	w.Writeln("    }")
+	w.Writeln("    return new Typed%s();", name)
+	w.Writeln("  }")
+	w.Writeln("")
 	return nil
 }
 
