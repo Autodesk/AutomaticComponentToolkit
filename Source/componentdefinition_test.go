@@ -4,6 +4,45 @@ import (
 	"testing"
 )
 
+func TestUnmarshalIDLIgnoresForeignAttributes(t *testing.T) {
+	const act = "http://schemas.autodesk.com/netfabb/automaticcomponenttoolkit/2018"
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{"no foreign attributes", `<component xmlns="` + act + `" namespace="Good"><class name="Good"/></component>`},
+		{"no namespaces at all", `<component namespace="Good"><class name="Good"/></component>`},
+		{"foreign attribute last", `<component xmlns="` + act + `" xmlns:x="urn:x" namespace="Good" x:namespace="Bad"><class name="Good" x:name="Bad"/></component>`},
+		{"foreign attribute first", `<component xmlns="` + act + `" xmlns:x="urn:x" x:namespace="Bad" namespace="Good"><class x:name="Bad" name="Good"/></component>`},
+		{"foreign namespace declared on the element", `<component xmlns="` + act + `" namespace="Good"><class name="Good" xmlns:x="urn:x" x:name="Bad"/></component>`},
+		{"prefixed ACT namespace", `<act:component xmlns:act="` + act + `" xmlns:x="urn:x" act:namespace="Good" x:namespace="Bad"><act:class act:name="Good" x:name="Bad"/></act:component>`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var component ComponentDefinition
+			err := unmarshalIDL([]byte(test.content), &component)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if component.NameSpace != "Good" {
+				t.Errorf("namespace is %q", component.NameSpace)
+			}
+			if len(component.Classes) != 1 || component.Classes[0].ClassName != "Good" {
+				t.Errorf("classes are %+v", component.Classes)
+			}
+		})
+	}
+}
+
+func TestUnmarshalIDLReportsSyntaxErrors(t *testing.T) {
+	var component ComponentDefinition
+	err := unmarshalIDL([]byte("<component>\n<class>\n</component>"), &component)
+	if err == nil || err.Error() != "XML syntax error on line 3: element <class> closed by </component>" {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
 func TestCheckMethodValidatesParamDescriptions(t *testing.T) {
 	tests := []struct {
 		name        string
