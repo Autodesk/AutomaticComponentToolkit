@@ -37,6 +37,39 @@ func TestCheckMethodValidatesParamDescriptions(t *testing.T) {
 	}
 }
 
+func TestCheckMethodRejectsSeveralReturnParams(t *testing.T) {
+	tests := []struct {
+		name   string
+		passes []string
+		valid  bool
+	}{
+		{"no return parameter", []string{"in", "out"}, true},
+		{"one return parameter", []string{"in", "return"}, true},
+		{"return and out parameters", []string{"out", "return", "out"}, true},
+		{"two return parameters", []string{"return", "return"}, false},
+		{"two separated return parameters", []string{"return", "in", "return"}, false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var component ComponentDefinition
+			method := ComponentDefinitionMethod{MethodName: "GetValues", MethodDescription: "Returns values"}
+			for i, pass := range test.passes {
+				method.Params = append(method.Params, ComponentDefinitionParam{
+					ParamName: "Value" + string(rune('A'+i)), ParamType: "uint32", ParamPass: pass, ParamDescription: "A value",
+				})
+			}
+			err := component.checkMethod(method, "Variable")
+			if test.valid && err != nil {
+				t.Errorf("checkMethod rejected %v: %v", test.passes, err)
+			}
+			if !test.valid && err == nil {
+				t.Errorf("checkMethod accepted %v", test.passes)
+			}
+		})
+	}
+}
+
 func TestDescriptionsRejectCommentBreakout(t *testing.T) {
 	safe := []string{"Returns the value", "A pointer * to the buffer", "Path C:\\Data", "Size in 100% units"}
 	unsafe := []string{

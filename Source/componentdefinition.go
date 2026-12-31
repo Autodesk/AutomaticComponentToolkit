@@ -756,6 +756,7 @@ func (component *ComponentDefinition) checkMethod(method ComponentDefinitionMeth
 	}
 
 	paramNameList := make(map[string]bool, 0)
+	returnParamName := ""
 	for k := 0; k < len(method.Params); k++ {
 		param := method.Params[k]
 		if !nameIsValidIdentifier(param.ParamName) {
@@ -768,6 +769,12 @@ func (component *ComponentDefinition) checkMethod(method ComponentDefinitionMeth
 			return fmt.Errorf("duplicate name \"%s\" for parameter in method \"%s.%s\"", param.ParamName, className, method.MethodName)
 		}
 		paramNameList[strings.ToLower(param.ParamName)] = true
+		if param.ParamPass == "return" {
+			if returnParamName != "" {
+				return fmt.Errorf("method \"%s.%s\" has more than one return parameter: \"%s\" and \"%s\". Use pass=\"out\" for additional results", className, method.MethodName, returnParamName, param.ParamName)
+			}
+			returnParamName = param.ParamName
+		}
 
 		if (isScalarType(param.ParamType) || param.ParamType == "string") {
 			// okay
