@@ -27,8 +27,9 @@ func main() {
 	fmt.Println("Start")
 	wrapper, err := libprimes.LoadLibrary(os.Args[1:][0])
 	if err != nil {
-		fmt.Println(err)
+		log.Fatal(err)
 	}
+	defer wrapper.Unload()
 	nMajor, nMinor, nMicro, err := wrapper.GetVersion()
 	if err != nil {
 		log.Fatal(err)
@@ -36,4 +37,23 @@ func main() {
 	versionString := fmt.Sprintf("rtti.version = %d.%d.%d", nMajor, nMinor, nMicro)
 
 	fmt.Println(versionString)
+
+	calculator, err := wrapper.CreateFactorizationCalculator()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err = calculator.SetValue(735); err != nil {
+		log.Fatal(err)
+	}
+	err = calculator.SetProgressCallback(func(progressPercentage float32, shouldAbort *bool) {
+		fmt.Printf("Progress = %.0f%%\n", progressPercentage*100)
+		*shouldAbort = false
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err = calculator.Calculate(); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("Calculation finished")
 }

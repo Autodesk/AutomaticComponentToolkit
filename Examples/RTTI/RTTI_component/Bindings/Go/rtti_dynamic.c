@@ -245,11 +245,12 @@ RTTIHandle loadRTTILibrary (const char * pFileName)
 
 		return (RTTIHandle) pWrapperTable;
 	}
+	return 0;
 }
 
 void unloadRTTILibrary (RTTIHandle nLibraryHandle)
 {
-	sRTTIDynamicWrapperTable * pWrapperTable = (sRTTIDynamicWrapperTable *) malloc (sizeof (sRTTIDynamicWrapperTable));
+	sRTTIDynamicWrapperTable * pWrapperTable = (sRTTIDynamicWrapperTable *) nLibraryHandle;
 	if (pWrapperTable != NULL) {
 		ReleaseRTTIWrapperTable (pWrapperTable);
 		free (pWrapperTable);

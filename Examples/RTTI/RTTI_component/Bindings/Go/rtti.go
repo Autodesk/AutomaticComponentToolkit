@@ -19,6 +19,9 @@ package rtti
 
 /*
 #cgo linux LDFLAGS: -ldl
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "rtti_dynamic.h"
 
 */
@@ -28,6 +31,7 @@ import (
 	"fmt"
 	"unsafe"
 	"runtime"
+	"sync"
 )
 
 type ref = C.RTTIHandle
@@ -79,10 +83,25 @@ func makeError(errorcode uint32) error {
 	return &WrappedError{errorcode, errorMessage(uint32(errorcode))}
 }
 
+// goString returns the string in a buffer that holds count bytes including the terminating zero.
+func goString(buffer []byte, count C.uint32_t) string {
+	if count == 0 || int(count) > len(buffer) {
+		return ""
+	}
+	return string(buffer[:count-1])
+}
+
 // Wrapper represents the number wrapper
 type Wrapper struct {
 	_ [0]func() // uncomparable; to make == not compile
 	LibraryHandle ref
+	state *libraryState // shared by all copies of the wrapper
+}
+
+// libraryState keeps finalizers from calling into a library that has been unloaded.
+type libraryState struct {
+	mutex sync.RWMutex
+	unloaded bool
 }
 
 // Base represents a RTTI class.
@@ -114,8 +133,39 @@ func (inst Base) Release() error {
 func (inst Base) Equal(w Base) bool {
 	return inst.Ref == w.Ref
 }
+
+// AsDerived returns inst as a value of its most derived class. Use a type switch or type assertion on the result.
+// The result shares the C pointer with inst, so release only one of them.
+func (inst Base) AsDerived() (interface{}, error) {
+	classTypeId, err := inst.ClassTypeId()
+	if err != nil {
+		return nil, err
+	}
+	switch classTypeId {
+	case 0x8B40467DA6D327AF: // first 64 bits of the SHA1 of "RTTI::Animal"
+		return Animal{inst}, nil
+	case 0xBC9D5FA7750C1020: // first 64 bits of the SHA1 of "RTTI::Mammal"
+		return Mammal{Animal{inst}}, nil
+	case 0x6756AA8EA5802EC3: // first 64 bits of the SHA1 of "RTTI::Reptile"
+		return Reptile{Animal{inst}}, nil
+	case 0x9751971BD2C2D958: // first 64 bits of the SHA1 of "RTTI::Giraffe"
+		return Giraffe{Mammal{Animal{inst}}}, nil
+	case 0x08D007E7B5F7BAF4: // first 64 bits of the SHA1 of "RTTI::Tiger"
+		return Tiger{Mammal{Animal{inst}}}, nil
+	case 0x5F6826EF909803B2: // first 64 bits of the SHA1 of "RTTI::Snake"
+		return Snake{Reptile{Animal{inst}}}, nil
+	case 0x8E551B208A2E8321: // first 64 bits of the SHA1 of "RTTI::Turtle"
+		return Turtle{Reptile{Animal{inst}}}, nil
+	case 0xF1917FE6BBE77831: // first 64 bits of the SHA1 of "RTTI::AnimalIterator"
+		return AnimalIterator{inst}, nil
+	case 0x2262ABE80A5E7878: // first 64 bits of the SHA1 of "RTTI::Zoo"
+		return Zoo{inst}, nil
+	}
+	return inst, nil
+}
 // ClassTypeId get Class Type Id.
 func (inst Base) ClassTypeId() (uint64, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var classTypeId C.uint64_t
 	ret := C.CCall_rtti_base_classtypeid(inst.wrapperRef.LibraryHandle, inst.Ref, &classTypeId)
 	if ret != 0 {
@@ -136,19 +186,20 @@ func (wrapper Wrapper) NewAnimal(r ref) Animal {
 
 // Name get the name of the animal.
 func (inst Animal) Name() (string, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var neededforresult C.uint32_t
 	var filledinresult C.uint32_t
 	ret := C.CCall_rtti_animal_name(inst.wrapperRef.LibraryHandle, inst.Ref, 0, &neededforresult, nil)
 	if ret != 0 {
 		return "", makeError(uint32(ret))
 	}
-	bufferSizeresult := neededforresult
+	bufferSizeresult := neededforresult + 1 // never empty
 	bufferresult := make([]byte, bufferSizeresult)
 	ret = C.CCall_rtti_animal_name(inst.wrapperRef.LibraryHandle, inst.Ref, bufferSizeresult, &filledinresult, (*C.char)(unsafe.Pointer(&bufferresult[0])))
 	if ret != 0 {
 		return "", makeError(uint32(ret))
 	}
-	return string(bufferresult[:(filledinresult-1)]), nil
+	return goString(bufferresult, filledinresult), nil
 }
 
 
@@ -193,6 +244,7 @@ func (wrapper Wrapper) NewTiger(r ref) Tiger {
 
 // Roar roar like a tiger.
 func (inst Tiger) Roar() error {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	ret := C.CCall_rtti_tiger_roar(inst.wrapperRef.LibraryHandle, inst.Ref)
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -232,6 +284,7 @@ func (wrapper Wrapper) NewAnimalIterator(r ref) AnimalIterator {
 
 // GetNextAnimal return next animal.
 func (inst AnimalIterator) GetNextAnimal() (*Animal, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var animal ref
 	ret := C.CCall_rtti_animaliterator_getnextanimal(inst.wrapperRef.LibraryHandle, inst.Ref, &animal)
 	if ret != 0 {
@@ -247,6 +300,7 @@ func (inst AnimalIterator) GetNextAnimal() (*Animal, error) {
 
 // GetNextOptinalAnimal return next animal.
 func (inst AnimalIterator) GetNextOptinalAnimal() (*Animal, bool, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var animal ref
 	var error C.bool
 	ret := C.CCall_rtti_animaliterator_getnextoptinalanimal(inst.wrapperRef.LibraryHandle, inst.Ref, &animal, &error)
@@ -263,6 +317,7 @@ func (inst AnimalIterator) GetNextOptinalAnimal() (*Animal, bool, error) {
 
 // GetNextMandatoryAnimal return next animal.
 func (inst AnimalIterator) GetNextMandatoryAnimal() (*Animal, bool, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var animal ref
 	var error C.bool
 	ret := C.CCall_rtti_animaliterator_getnextmandatoryanimal(inst.wrapperRef.LibraryHandle, inst.Ref, &animal, &error)
@@ -289,6 +344,7 @@ func (wrapper Wrapper) NewZoo(r ref) Zoo {
 
 // Iterator return an iterator over all zoo animals.
 func (inst Zoo) Iterator() (AnimalIterator, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var iterator ref
 	ret := C.CCall_rtti_zoo_iterator(inst.wrapperRef.LibraryHandle, inst.Ref, &iterator)
 	if ret != 0 {
@@ -312,6 +368,7 @@ func (wrapper Wrapper) GetVersion() (uint32, uint32, uint32, error) {
 
 // GetLastError returns the last error recorded on this object.
 func (wrapper Wrapper) GetLastError(instance Base) (string, bool, error) {
+	defer runtime.KeepAlive(instance.gcPtr)
 	var neededforerrorMessage C.uint32_t
 	var filledinerrorMessage C.uint32_t
 	var hasError C.bool
@@ -319,17 +376,18 @@ func (wrapper Wrapper) GetLastError(instance Base) (string, bool, error) {
 	if ret != 0 {
 		return "", false, makeError(uint32(ret))
 	}
-	bufferSizeerrorMessage := neededforerrorMessage
+	bufferSizeerrorMessage := neededforerrorMessage + 1 // never empty
 	buffererrorMessage := make([]byte, bufferSizeerrorMessage)
 	ret = C.CCall_rtti_getlasterror(wrapper.LibraryHandle, instance.Ref, bufferSizeerrorMessage, &filledinerrorMessage, (*C.char)(unsafe.Pointer(&buffererrorMessage[0])), &hasError)
 	if ret != 0 {
 		return "", false, makeError(uint32(ret))
 	}
-	return string(buffererrorMessage[:(filledinerrorMessage-1)]), bool(hasError), nil
+	return goString(buffererrorMessage, filledinerrorMessage), bool(hasError), nil
 }
 
 // ReleaseInstance releases shared ownership of an Instance.
 func (wrapper Wrapper) ReleaseInstance(instance Base) error {
+	defer runtime.KeepAlive(instance.gcPtr)
 	ret := C.CCall_rtti_releaseinstance(wrapper.LibraryHandle, instance.Ref)
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -339,6 +397,7 @@ func (wrapper Wrapper) ReleaseInstance(instance Base) error {
 
 // AcquireInstance acquires shared ownership of an Instance.
 func (wrapper Wrapper) AcquireInstance(instance Base) error {
+	defer runtime.KeepAlive(instance.gcPtr)
 	ret := C.CCall_rtti_acquireinstance(wrapper.LibraryHandle, instance.Ref)
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -348,7 +407,8 @@ func (wrapper Wrapper) AcquireInstance(instance Base) error {
 
 // InjectComponent injects an imported component for usage within this component.
 func (wrapper Wrapper) InjectComponent(nameSpace string, symbolAddressMethod uintptr) error {
-	ret := C.CCall_rtti_injectcomponent(wrapper.LibraryHandle, (*C.char)(unsafe.Pointer(&[]byte(nameSpace)[0])), (C.RTTI_pvoid)(symbolAddressMethod))
+	_nameSpaceBytes := append([]byte(nameSpace), 0)
+	ret := C.CCall_rtti_injectcomponent(wrapper.LibraryHandle, (*C.char)(unsafe.Pointer(&_nameSpaceBytes[0])), (C.RTTI_pvoid)(symbolAddressMethod))
 	if ret != 0 {
 		return makeError(uint32(ret))
 	}
@@ -379,6 +439,13 @@ func (wrapper Wrapper) releaseC(r *ref) error {
 	if r == nil || *r == nil {
 		return nil
 	}
+	if wrapper.state != nil {
+		wrapper.state.mutex.RLock()
+		defer wrapper.state.mutex.RUnlock()
+		if wrapper.state.unloaded {
+			return nil
+		}
+	}
 	return wrapper.ReleaseInstance(Base{Ref: *r})
 }
 
@@ -397,11 +464,33 @@ func (wrapper Wrapper) CheckBinaryVersion() error {
 
 func LoadLibrary (libraryPath string) (Wrapper, error) {
 	var wrapper Wrapper;
-	wrapper.LibraryHandle = C.loadRTTILibrary (C.CString (libraryPath));
+	libraryPathC := C.CString (libraryPath)
+	defer C.free (unsafe.Pointer (libraryPathC))
+	wrapper.LibraryHandle = C.loadRTTILibrary (libraryPathC);
 	if (wrapper.LibraryHandle == nil) {
 		return wrapper, makeError (RTTI_ERROR_COULDNOTLOADLIBRARY)
 	}
 	
+	wrapper.state = new(libraryState)
 	return wrapper, nil
 	
+}
+
+// Unload unloads the library. Calling it more than once has no effect.
+// Release all instances first: neither they nor copies of the wrapper may be used afterwards.
+func (wrapper *Wrapper) Unload() {
+	if wrapper.LibraryHandle == nil {
+		return
+	}
+	handle := wrapper.LibraryHandle
+	wrapper.LibraryHandle = nil
+	if wrapper.state != nil {
+		wrapper.state.mutex.Lock()
+		defer wrapper.state.mutex.Unlock()
+		if wrapper.state.unloaded {
+			return
+		}
+		wrapper.state.unloaded = true
+	}
+	C.unloadRTTILibrary(handle)
 }

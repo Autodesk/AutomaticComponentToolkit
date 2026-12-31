@@ -152,13 +152,6 @@ func buildCFuncsWrapper(component ComponentDefinition, w LanguageWriter) error {
 	w.Writeln("/*")
 	w.Writeln("#include \"%s_types.h\"", packageName)
 
-	/*
-		TODO
-		err := buildCFuncs(component, w)
-		if err != nil {
-			return err
-		} */
-
 	w.Writeln("*/")
 	w.Writeln("import \"C\"")
 	w.Writeln("")
@@ -210,92 +203,539 @@ func buildGoExample(component ComponentDefinition, w LanguageWriter, outputFolde
 	w.Writeln("")
 }
 
-func buildCFuncsForward(component ComponentDefinition, w LanguageWriter) error {
-	if len(component.Functions) <= 0 {
-		return nil
-	}
+// goUserDataParam is the name of the pointer parameter that connects a callback with the method it was passed to.
+const goUserDataParam = "UserData"
 
-	w.Writeln("")
-	for _, fn := range component.Functions {
-		var paramTypes []string
-		for _, param := range fn.Params {
-			cParams, err := generateCCPPParameter(param, "", fn.FunctionName, component.NameSpace, false)
-			if err != nil {
-				return err
+func hasGoUserData(params []ComponentDefinitionParam) bool {
+	for _, param := range params {
+		if param.ParamName == goUserDataParam && param.ParamType == "pointer" && param.ParamPass == "in" {
+			return true
+		}
+	}
+	return false
+}
+
+// isGoCallbackSupported reports whether the Go binding can hand a Go function of this functiontype to the library.
+// Types of imported components do not exist in the Go binding, and the ownership of instances that a callback returns is not defined.
+func isGoCallbackSupported(function ComponentDefinitionFunctionType) bool {
+	for _, param := range function.Params {
+		if strings.Contains(param.ParamClass, ":") {
+			return false
+		}
+		switch param.ParamType {
+		case "string", "enum", "struct", "basicarray", "structarray":
+		case "class", "optionalclass":
+			if param.ParamPass != "in" {
+				return false
 			}
-			for _, cParam := range cParams {
-				paramTypes = append(paramTypes, cParam.ParamType)
+		default:
+			if !isScalarType(param.ParamType) {
+				return false
 			}
 		}
-		w.Writeln("void %s%s_cgo(%s);", component.NameSpace, fn.FunctionName, strings.Join(paramTypes, ", "))
+	}
+	return true
+}
+
+func hasGoCallbacks(component ComponentDefinition) bool {
+	for _, fn := range component.Functions {
+		if isGoCallbackSupported(fn) {
+			return true
+		}
+	}
+	return false
+}
+
+func findGoFunctionType(component ComponentDefinition, functionName string) (ComponentDefinitionFunctionType, bool) {
+	for _, fn := range component.Functions {
+		if fn.FunctionName == functionName {
+			return fn, true
+		}
+	}
+	return ComponentDefinitionFunctionType{}, false
+}
+
+// isGoCallbackTypeSupported reports whether the functiontype is defined in this component and supported by the Go binding.
+func isGoCallbackTypeSupported(component ComponentDefinition, functionName string) bool {
+	fn, found := findGoFunctionType(component, functionName)
+	return found && isGoCallbackSupported(fn)
+}
+
+// needsGoCallbackSlot reports whether the library can call functions of this type without user data that identifies the callback.
+func needsGoCallbackSlot(component ComponentDefinition, fn ComponentDefinitionFunctionType) bool {
+	if !hasGoUserData(fn.Params) {
+		return true
+	}
+	usesSlot := func(methods []ComponentDefinitionMethod) bool {
+		for _, method := range methods {
+			for _, param := range method.Params {
+				if param.ParamType == "functiontype" && param.ParamClass == fn.FunctionName && !hasGoUserData(method.Params) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, class := range component.Classes {
+		if usesSlot(class.Methods) {
+			return true
+		}
+	}
+	return usesSlot(component.Global.Methods)
+}
+
+// hasGoMethod reports whether any class or the global section defines a method of that name.
+func hasGoMethod(component ComponentDefinition, name string) bool {
+	for _, class := range component.Classes {
+		for _, method := range class.Methods {
+			if method.MethodName == name {
+				return true
+			}
+		}
+		if class.ClassName == name {
+			return true
+		}
+	}
+	return false
+}
+
+func findGoStruct(component ComponentDefinition, name string) (ComponentDefinitionStruct, bool) {
+	for _, structinfo := range component.Structs {
+		if structinfo.Name == name {
+			return structinfo, true
+		}
+	}
+	return ComponentDefinitionStruct{}, false
+}
+
+func getGoStructMemberSize(memberType string) int {
+	switch memberType {
+	case "uint8", "int8", "bool":
+		return 1
+	case "uint16", "int16":
+		return 2
+	case "uint32", "int32", "single", "enum":
+		return 4
+	}
+	return 8
+}
+
+// needsGoStructConversion reports whether the memory layout of the Go struct differs from the packed struct of the C header.
+func needsGoStructConversion(structinfo ComponentDefinitionStruct) bool {
+	offset := 0
+	maxSize := 1
+	pointers := 0
+	for _, member := range structinfo.Members {
+		if member.Type == "enum" {
+			return true // Go enums are of type int
+		}
+		if member.Type == "pointer" {
+			pointers++
+		}
+		size := getGoStructMemberSize(member.Type)
+		if offset%size != 0 {
+			return true
+		}
+		if size > maxSize {
+			maxSize = size
+		}
+		count := 1
+		if member.Rows > 0 {
+			count = member.Rows
+			if member.Columns > 0 {
+				count *= member.Columns
+			}
+		}
+		offset += size * count
+	}
+	if pointers > 0 && pointers < len(structinfo.Members) {
+		return true // the size of a pointer depends on the platform
+	}
+	return offset%maxSize != 0
+}
+
+func needsGoStructConversionByName(component ComponentDefinition, name string) bool {
+	structinfo, found := findGoStruct(component, name)
+	return found && needsGoStructConversion(structinfo)
+}
+
+// goCallbackParam describes how a parameter of a callback is passed from C to Go
+type goCallbackParam struct {
+	Type      string   // type of the parameter in the Go callback
+	Argument  string   // argument that is passed to the Go callback
+	CDecl     []string // parameter types of the C declaration
+	CParams   []string // parameters of the exported Go function
+	PreCall   []string
+	PostCall  []string
+	OutBuffer bool // whether the library passes a buffer for the value
+}
+
+// getGoCallbackParam returns the conversion of a callback parameter. The types of the exported Go function use the names of
+// the C header, as the function has to match its declaration. bufferIndex is the number of preceding buffer parameters.
+func getGoCallbackParam(component ComponentDefinition, param ComponentDefinitionParam, bufferIndex int) (goCallbackParam, error) {
+	var result goCallbackParam
+	NameSpace := component.NameSpace
+	name := toGoParam(param.ParamName)
+	value := fmt.Sprintf("_%sValue", name)
+	isResult := param.ParamPass != "in"
+
+	tp, err := getGoType(param.ParamType, NameSpace, param.ParamClass, name, false)
+	if err != nil {
+		return result, err
+	}
+	result.Type = tp.Type
+	if isResult {
+		result.Type = "*" + tp.Type
+	}
+
+	addParam := func(cName, cDecl, cType string) {
+		result.CDecl = append(result.CDecl, cDecl)
+		result.CParams = append(result.CParams, fmt.Sprintf("%s %s", cName, cType))
+	}
+	pre := func(format string, a ...interface{}) { result.PreCall = append(result.PreCall, fmt.Sprintf(format, a...)) }
+	post := func(format string, a ...interface{}) { result.PostCall = append(result.PostCall, fmt.Sprintf(format, a...)) }
+	structCType := fmt.Sprintf("s%s%s", NameSpace, param.ParamClass)
+	convertStruct := needsGoStructConversionByName(component, param.ParamClass)
+
+	switch param.ParamType {
+	case "string":
+		if !isResult {
+			addParam(name, "char *", "*C.char")
+			result.Argument = fmt.Sprintf("C.GoString(%s)", name)
+			return result, nil
+		}
+		addParam("_"+name+"Size", NameSpace+"_uint32", fmt.Sprintf("C.%s_uint32", NameSpace))
+		addParam("_"+name+"Needed", NameSpace+"_uint32 *", fmt.Sprintf("*C.%s_uint32", NameSpace))
+		addParam(name, "char *", "*C.char")
+		pre("var %s string", value)
+		result.Argument = "&" + value
+		result.OutBuffer = true
+		post("_%sBytes := append([]byte(%s), 0)", name, value)
+		post("if _%sNeeded != nil {", name)
+		post("  *_%sNeeded = C.%s_uint32(len(_%sBytes))", name, NameSpace, name)
+		post("}")
+		post("if _%sCount := _context.bufferCount(%d, len(_%sBytes), uint64(_%sSize), %s != nil); _%sCount > 0 {", name, bufferIndex, name, name, name, name)
+		post("  C.memcpy(unsafe.Pointer(%s), unsafe.Pointer(&_%sBytes[0]), C.size_t(_%sCount))", name, name, name)
+		post("}")
+
+	case "struct":
+		addParam(name, structCType+" *", "*C."+structCType)
+		pre("var %s %s", value, param.ParamClass)
+		if convertStruct {
+			pre("%s.readC(unsafe.Pointer(%s))", value, name)
+		} else {
+			pre("%s = *(*%s)(unsafe.Pointer(%s))", value, param.ParamClass, name)
+		}
+		result.Argument = value
+		if isResult {
+			result.Argument = "&" + value
+			if convertStruct {
+				post("%s.writeC(unsafe.Pointer(%s))", value, name)
+			} else {
+				post("*(*%s)(unsafe.Pointer(%s)) = %s", param.ParamClass, name, value)
+			}
+		}
+
+	case "basicarray", "structarray":
+		cElement := structCType
+		if param.ParamType == "basicarray" {
+			cElement = fmt.Sprintf("%s_%s", NameSpace, param.ParamClass)
+			if param.ParamClass == "bool" {
+				cElement = "bool"
+			}
+			convertStruct = false
+		}
+		addParam("_"+name+"Size", NameSpace+"_uint64", fmt.Sprintf("C.%s_uint64", NameSpace))
+		if !isResult {
+			addParam(name, cElement+" *", "*C."+cElement)
+			pre("%s := make(%s, int(_%sSize))", value, tp.Type, name)
+			if convertStruct {
+				pre("for i := range %s {", value)
+				pre("  %s[i].readC(unsafe.Pointer(uintptr(unsafe.Pointer(%s)) + uintptr(i)*C.sizeof_%s))", value, name, structCType)
+				pre("}")
+			} else {
+				pre("if len(%s) > 0 {", value)
+				pre("  C.memcpy(unsafe.Pointer(&%s[0]), unsafe.Pointer(%s), C.size_t(len(%s))*C.size_t(unsafe.Sizeof(*%s)))", value, name, value, name)
+				pre("}")
+			}
+			result.Argument = value
+			return result, nil
+		}
+		addParam("_"+name+"Needed", NameSpace+"_uint64 *", fmt.Sprintf("*C.%s_uint64", NameSpace))
+		addParam(name, cElement+" *", "*C."+cElement)
+		pre("var %s %s", value, tp.Type)
+		result.Argument = "&" + value
+		result.OutBuffer = true
+		post("if _%sNeeded != nil {", name)
+		post("  *_%sNeeded = C.%s_uint64(len(%s))", name, NameSpace, value)
+		post("}")
+		post("if _%sCount := _context.bufferCount(%d, len(%s), uint64(_%sSize), %s != nil); _%sCount > 0 {", name, bufferIndex, value, name, name, name)
+		if convertStruct {
+			post("  for i := range %s[:_%sCount] {", value, name)
+			post("    %s[i].writeC(unsafe.Pointer(uintptr(unsafe.Pointer(%s)) + uintptr(i)*C.sizeof_%s))", value, name, structCType)
+			post("  }")
+		} else {
+			post("  C.memcpy(unsafe.Pointer(%s), unsafe.Pointer(&%s[0]), C.size_t(_%sCount)*C.size_t(unsafe.Sizeof(*%s)))", name, value, name, name)
+		}
+		post("}")
+
+	case "class", "optionalclass":
+		cType := fmt.Sprintf("%s_%s", NameSpace, param.ParamClass)
+		addParam(name, cType, "C."+cType)
+		pre("var %s %s", value, tp.Type)
+		pre("if %s != nil {", name)
+		pre("  // the Go value owns a reference of its own, which its finalizer releases")
+		pre("  if _context.wrapper.%s(%s{Ref: ref(%s)}) == nil {", component.Global.AcquireMethod, component.Global.BaseClassName, name)
+		if param.ParamType == "class" {
+			pre("    %s = _context.wrapper.New%s(ref(%s))", value, param.ParamClass, name)
+		} else {
+			pre("    _%sInstance := _context.wrapper.New%s(ref(%s))", name, param.ParamClass, name)
+			pre("    %s = &_%sInstance", value, name)
+		}
+		pre("  }")
+		pre("}")
+		result.Argument = value
+
+	case "pointer":
+		if !isResult {
+			// an arbitrary integer must not be kept in a Go variable of a pointer type
+			addParam(name, "uintptr_t", "C.uintptr_t")
+			result.Argument = fmt.Sprintf("uintptr(%s)", name)
+			if param.ParamName == goUserDataParam {
+				result.Argument = "_userData"
+			}
+			return result, nil
+		}
+		addParam(name, NameSpace+"_pvoid *", fmt.Sprintf("*C.%s_pvoid", NameSpace))
+		pre("%s := uintptr(*%s)", value, name)
+		result.Argument = "&" + value
+		post("*%s = (C.%s_pvoid)(%s)", name, NameSpace, value)
+
+	default:
+		cType := fmt.Sprintf("%s_%s", NameSpace, param.ParamType)
+		if param.ParamType == "bool" {
+			cType = "bool"
+		} else if param.ParamType == "enum" {
+			cType = fmt.Sprintf("e%s%s", NameSpace, param.ParamClass)
+		}
+		if !isResult {
+			addParam(name, cType, "C."+cType)
+			result.Argument = tp.CToGo
+			return result, nil
+		}
+		addParam(name, cType+" *", "*C."+cType)
+		pre("%s := %s(*%s)", value, tp.Type, name)
+		result.Argument = "&" + value
+		post("*%s = C.%s(%s)", name, cType, value)
+	}
+	return result, nil
+}
+
+func getGoCallbackParams(component ComponentDefinition, fn ComponentDefinitionFunctionType) ([]goCallbackParam, error) {
+	var params []goCallbackParam
+	buffers := 0
+	for _, param := range fn.Params {
+		callbackParam, err := getGoCallbackParam(component, param, buffers)
+		if err != nil {
+			return nil, err
+		}
+		if callbackParam.OutBuffer {
+			buffers++
+		}
+		params = append(params, callbackParam)
+	}
+	return params, nil
+}
+
+// buildCFuncsForward declares the exported Go functions, so that their addresses can be passed to the library.
+func buildCFuncsForward(component ComponentDefinition, w LanguageWriter) error {
+	for _, fn := range component.Functions {
+		if !isGoCallbackSupported(fn) {
+			continue
+		}
+		params, err := getGoCallbackParams(component, fn)
+		if err != nil {
+			return err
+		}
+		var paramTypes []string
+		for _, param := range params {
+			paramTypes = append(paramTypes, param.CDecl...)
+		}
+		if len(paramTypes) == 0 {
+			paramTypes = append(paramTypes, "void")
+		}
+		w.Writeln("extern void %s(%s);", lowerFirst(fn.FunctionName), strings.Join(paramTypes, ", "))
 	}
 	return nil
 }
 
-func buildCFuncs(component ComponentDefinition, w LanguageWriter) error {
-	if len(component.Functions) <= 0 {
-		return nil
-	}
-
+// buildGoCallbackContext writes the bookkeeping that connects a call of the library with the Go function it is meant for.
+func buildGoCallbackContext(component ComponentDefinition, w LanguageWriter) error {
+	buffers := 1
 	for _, fn := range component.Functions {
-		w.Writeln("")
-		var paramTypes []string
-		var paramNames []string
-		var params []string
-		for _, param := range fn.Params {
-
-			cParams, err := generateCCPPParameter(param, "", fn.FunctionName, component.NameSpace, false)
-			if err != nil {
-				return err
-			}
-			for _, cParam := range cParams {
-				paramTypes = append(paramTypes, cParam.ParamType)
-				paramNames = append(paramNames, cParam.ParamName)
-				params = append(params, fmt.Sprintf("%s %s", cParam.ParamType, cParam.ParamName))
+		if !isGoCallbackSupported(fn) {
+			continue
+		}
+		params, err := getGoCallbackParams(component, fn)
+		if err != nil {
+			return err
+		}
+		count := 0
+		for _, param := range params {
+			if param.OutBuffer {
+				count++
 			}
 		}
-		fnName := lowerFirst(fn.FunctionName)
-		w.Writeln("extern void %s(%s);", fnName, strings.Join(paramTypes, ", "))
-		w.Writeln("void %s%s_cgo(%s){", component.NameSpace, fn.FunctionName, strings.Join(params, ", "))
-		w.Writeln("  %s(%s);", fnName, strings.Join(paramNames, ", "))
-		w.Writeln("}")
+		if count > buffers {
+			buffers = count
+		}
 	}
+
+	w.Writeln("")
+	w.Writeln("// callbackContext holds the Go functions that were passed to one call of a method.")
+	w.Writeln("type callbackContext struct {")
+	w.Writeln("  announced [%d]uint64 // sizes that the callback reported when it was asked for them", buffers)
+	w.Writeln("  wrapper Wrapper")
+	w.Writeln("  owner ref // the instance that the functions were passed to")
+	w.Writeln("  key uintptr")
+	w.Writeln("  userData uintptr")
+	for _, fn := range component.Functions {
+		if isGoCallbackSupported(fn) {
+			w.Writeln("  %sFunc %sFunc", lowerFirst(fn.FunctionName), fn.FunctionName)
+		}
+	}
+	w.Writeln("}")
+	w.Writeln("")
+	w.Writeln("var callbackContextMutex sync.RWMutex")
+	w.Writeln("var callbackContexts = make(map[uintptr]*callbackContext)")
+	w.Writeln("")
+	w.Writeln("// register stores the context, and returns the user data that identifies it when the library calls back.")
+	w.Writeln("func (context *callbackContext) register(userData uintptr) uintptr {")
+	w.Writeln("  context.userData = userData")
+	w.Writeln("  // The address is a unique key. It is never freed, as the library may keep it.")
+	w.Writeln("  context.key = uintptr(C.malloc(1))")
+	w.Writeln("  callbackContextMutex.Lock()")
+	w.Writeln("  defer callbackContextMutex.Unlock()")
+	w.Writeln("  callbackContexts[context.key] = context")
+	w.Writeln("  return context.key")
+	w.Writeln("}")
+	w.Writeln("")
+	w.Writeln("// removeCallbackContexts drops the Go functions of all contexts that match.")
+	w.Writeln("func removeCallbackContexts(match func(context *callbackContext) bool) {")
+	w.Writeln("  callbackContextMutex.Lock()")
+	w.Writeln("  defer callbackContextMutex.Unlock()")
+	w.Writeln("  for key, context := range callbackContexts {")
+	w.Writeln("    if match(context) {")
+	w.Writeln("      delete(callbackContexts, key)")
+	w.Writeln("    }")
+	w.Writeln("  }")
+	w.Writeln("}")
+	w.Writeln("")
+	w.Writeln("func (context *callbackContext) remove() {")
+	w.Writeln("  callbackContextMutex.Lock()")
+	w.Writeln("  defer callbackContextMutex.Unlock()")
+	w.Writeln("  delete(callbackContexts, context.key)")
+	w.Writeln("}")
+	w.Writeln("")
+	w.Writeln("func findCallbackContext(userData uintptr) *callbackContext {")
+	w.Writeln("  callbackContextMutex.RLock()")
+	w.Writeln("  defer callbackContextMutex.RUnlock()")
+	w.Writeln("  return callbackContexts[userData]")
+	w.Writeln("}")
+	w.Writeln("")
+	w.Writeln("// bufferCount returns how many elements may be written to a buffer of the library. A library asks for the size first, and")
+	w.Writeln("// then passes a buffer of at least that size, even if it reports a smaller capacity.")
+	w.Writeln("func (context *callbackContext) bufferCount(index int, count int, capacity uint64, hasBuffer bool) uint64 {")
+	w.Writeln("  if !hasBuffer {")
+	w.Writeln("    atomic.StoreUint64(&context.announced[index], uint64(count))")
+	w.Writeln("    return 0")
+	w.Writeln("  }")
+	w.Writeln("  if announced := atomic.SwapUint64(&context.announced[index], 0); announced > capacity {")
+	w.Writeln("    capacity = announced")
+	w.Writeln("  }")
+	w.Writeln("  if uint64(count) < capacity {")
+	w.Writeln("    return uint64(count)")
+	w.Writeln("  }")
+	w.Writeln("  return capacity")
+	w.Writeln("}")
 	return nil
 }
 
 func buildGoFuncs(component ComponentDefinition, w LanguageWriter) error {
-	if len(component.Functions) <= 0 {
-		return nil
+	if hasGoCallbacks(component) {
+		if err := buildGoCallbackContext(component, w); err != nil {
+			return err
+		}
 	}
-
 	for _, fn := range component.Functions {
 		fnName := lowerFirst(fn.FunctionName)
-		var paramCToGo []string
-		var params []string
-		var paramsC []string
-		for _, param := range fn.Params {
-			param.ParamName = lowerFirst(param.ParamName)
-			tp, err := getGoType(param.ParamType, component.NameSpace, param.ParamClass, param.ParamName, param.ParamPass == "return")
-			if err != nil {
-				return err
-			}
-			params = append(params, fmt.Sprintf("%s %s", param.ParamName, tp.Type))
-			paramsC = append(paramsC, fmt.Sprintf("%s %s", param.ParamName, tp.CType))
-			paramCToGo = append(paramCToGo, tp.CToGo)
-		}
 		w.Writeln("")
 		w.Writeln("// %sFunc %s", fn.FunctionName, endWithDot(lowerFirst(fn.FunctionDescription)))
+		if !isGoCallbackSupported(fn) {
+			w.Writeln("// Callbacks of this type are not supported by the Go binding, methods only accept nil for them.")
+			w.Writeln("type %sFunc = func()", fn.FunctionName)
+			continue
+		}
+
+		callbackParams, err := getGoCallbackParams(component, fn)
+		if err != nil {
+			return err
+		}
+		var params, arguments, paramsC, preCall, postCall []string
+		for i, callbackParam := range callbackParams {
+			params = append(params, fmt.Sprintf("%s %s", toGoParam(fn.Params[i].ParamName), callbackParam.Type))
+			arguments = append(arguments, callbackParam.Argument)
+			paramsC = append(paramsC, callbackParam.CParams...)
+			preCall = append(preCall, callbackParam.PreCall...)
+			postCall = append(postCall, callbackParam.PostCall...)
+			if callbackParam.OutBuffer {
+				w.Writeln("// The library may call the function twice: once to ask for the size of %s, and once to fetch the data.", toGoParam(fn.Params[i].ParamName))
+			}
+		}
+
+		hasUserData := hasGoUserData(fn.Params)
+		needsSlot := needsGoCallbackSlot(component, fn)
+		if needsSlot {
+			w.Writeln("// Without user data, the library calls the function that was passed most recently, regardless of the instance it was passed to.")
+		}
 		w.Writeln("type %sFunc = func(%s)", fn.FunctionName, strings.Join(params, ", "))
 		w.Writeln("")
-		w.Writeln("var %sFunc %sFunc", fnName, fn.FunctionName)
-		w.Writeln("")
+		if needsSlot {
+			w.Writeln("var %sSlot atomic.Value // the context of the most recent %sFunc", fnName, fn.FunctionName)
+			w.Writeln("")
+		}
 		w.Writeln("//export %s", fnName)
 		w.Writeln("func %s(%s) {", fnName, strings.Join(paramsC, ", "))
-		w.Writeln("  if %sFunc == nil {", fnName)
+		if hasUserData {
+			userData := toGoParam(goUserDataParam)
+			w.Writeln("  _userData := uintptr(%s)", userData)
+			w.Writeln("  _context := findCallbackContext(_userData)")
+			w.Writeln("  if _context != nil {")
+			w.Writeln("    _userData = _context.userData")
+			if needsSlot {
+				w.Writeln("  } else {")
+				w.Writeln("    _context, _ = %sSlot.Load().(*callbackContext)", fnName)
+			}
+			w.Writeln("  }")
+		} else {
+			w.Writeln("  _context, _ := %sSlot.Load().(*callbackContext)", fnName)
+		}
+		w.Writeln("  if _context == nil || _context.%sFunc == nil {", fnName)
 		w.Writeln("    return")
 		w.Writeln("  }")
-		w.Writeln("  %sFunc(%s)", fnName, strings.Join(paramCToGo, ", "))
+		w.Writelns("  ", preCall)
+		w.Writeln("  _context.%sFunc(%s)", fnName, strings.Join(arguments, ", "))
+		w.Writelns("  ", postCall)
 		w.Writeln("}")
+		if needsSlot {
+			w.Writeln("")
+			w.Writeln("// set%sSlot makes context the current one of all %sFuncs without user data. It returns a function that restores the previous one.", fn.FunctionName, fn.FunctionName)
+			w.Writeln("func set%sSlot(context *callbackContext) func() {", fn.FunctionName)
+			w.Writeln("  previous, _ := %sSlot.Load().(*callbackContext)", fnName)
+			w.Writeln("  %sSlot.Store(context)", fnName)
+			w.Writeln("  return func() { %sSlot.Store(previous) }", fnName)
+			w.Writeln("}")
+		}
 	}
 	return nil
 }
@@ -328,6 +768,7 @@ func buildGoStructs(component ComponentDefinition, w LanguageWriter) error {
 		return nil
 	}
 
+	hasEnums := false
 	for _, structinfo := range component.Structs {
 		w.Writeln("// %s represents a %s struct.", structinfo.Name, component.NameSpace)
 		w.Writeln("type %s struct {", structinfo.Name)
@@ -360,8 +801,84 @@ func buildGoStructs(component ComponentDefinition, w LanguageWriter) error {
 		}
 		w.Writeln("}")
 		w.Writeln("")
+		if needsGoStructConversion(structinfo) {
+			writeGoStructConversion(structinfo, w)
+			for _, member := range structinfo.Members {
+				hasEnums = hasEnums || member.Type == "enum"
+			}
+		}
+	}
+	if hasEnums {
+		w.Writeln("func int32Bytes(value int32) [4]byte {")
+		w.Writeln("  return *(*[4]byte)(unsafe.Pointer(&value))")
+		w.Writeln("}")
+		w.Writeln("")
+		w.Writeln("func int32FromBytes(bytes [4]byte) (value int32) {")
+		w.Writeln("  *(*[4]byte)(unsafe.Pointer(&value)) = bytes")
+		w.Writeln("  return value")
+		w.Writeln("}")
+		w.Writeln("")
 	}
 	return nil
+}
+
+// writeGoStructConversion writes the methods that copy a struct from and to the packed struct of the C header.
+func writeGoStructConversion(structinfo ComponentDefinitionStruct, w LanguageWriter) {
+	for _, toC := range []bool{false, true} {
+		if toC {
+			w.Writeln("// writeC writes the struct to the memory of its C counterpart, which has no padding.")
+			w.Writeln("func (s *%s) writeC(p unsafe.Pointer) {", structinfo.Name)
+		} else {
+			w.Writeln("// readC reads the struct from the memory of its C counterpart, which has no padding.")
+			w.Writeln("func (s *%s) readC(p unsafe.Pointer) {", structinfo.Name)
+		}
+		w.Writeln("  offset := uintptr(0)")
+		for _, member := range structinfo.Members {
+			indent := "  "
+			value := "s." + member.Name
+			blocks := 0
+			openBlock := func(format string, a ...interface{}) {
+				w.Writeln("%s%s {", indent, fmt.Sprintf(format, a...))
+				indent += "  "
+				blocks++
+			}
+			if member.Rows > 0 {
+				if member.Columns > 0 {
+					openBlock("for column := range %s", value)
+					value += "[column]"
+				}
+				openBlock("for row := range %s", value)
+				value += "[row]"
+			}
+
+			size := fmt.Sprintf("%d", getGoStructMemberSize(member.Type))
+			if member.Type == "pointer" {
+				size = "unsafe.Sizeof(uintptr(0))"
+			}
+			memory := fmt.Sprintf("*(*[%s]byte)(unsafe.Pointer(uintptr(p) + offset))", size)
+			if member.Type == "enum" {
+				if toC {
+					w.Writeln("%s%s = int32Bytes(int32(%s))", indent, memory, value)
+				} else {
+					w.Writeln("%s%s = %s(int32FromBytes(%s))", indent, value, member.Class, memory)
+				}
+			} else {
+				variable := fmt.Sprintf("*(*[%s]byte)(unsafe.Pointer(&%s))", size, value)
+				if toC {
+					w.Writeln("%s%s = %s", indent, memory, variable)
+				} else {
+					w.Writeln("%s%s = %s", indent, variable, memory)
+				}
+			}
+			w.Writeln("%soffset += %s", indent, size)
+			for ; blocks > 0; blocks-- {
+				indent = indent[2:]
+				w.Writeln("%s}", indent)
+			}
+		}
+		w.Writeln("}")
+		w.Writeln("")
+	}
 }
 
 func buildGoErrorHandling(component ComponentDefinition, w LanguageWriter, packageName string) {
@@ -440,6 +957,7 @@ func buildGoClass(component ComponentDefinition, class ComponentDefinitionClass,
 		w.Writeln("func (inst %s) Equal(w %s) bool {", class.ClassName, class.ClassName)
 		w.Writeln("  return inst.Ref == w.Ref")
 		w.Writeln("}")
+		buildGoBaseClassHelpers(component, class, w)
 	} else {
 		w.Writeln("func (wrapper Wrapper) New%s(r ref) %s {", class.ClassName, class.ClassName)
 		if class.ParentClass != "" && class.ParentClass != component.Global.BaseClassName {
@@ -453,12 +971,76 @@ func buildGoClass(component ComponentDefinition, class ComponentDefinitionClass,
 	for j := 0; j < len(class.Methods); j++ {
 		method := class.Methods[j]
 
-		err := writeGoMethod(method, w, NameSpace, packageName, class.ClassName, false)
+		err := writeGoMethod(component, method, w, NameSpace, packageName, class.ClassName, false)
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// buildGoBaseClassHelpers writes methods of the base class that work on instances of every class.
+func buildGoBaseClassHelpers(component ComponentDefinition, class ComponentDefinitionClass, w LanguageWriter) {
+	if hasGoMethod(component, "AsDerived") {
+		log.Printf("Omitting the AsDerived method of the Go classes, as the component defines that name")
+	} else {
+		w.Writeln("")
+		w.Writeln("// AsDerived returns inst as a value of its most derived class. Use a type switch or type assertion on the result.")
+		w.Writeln("// The result shares the C pointer with inst, so release only one of them.")
+		w.Writeln("func (inst %s) AsDerived() (interface{}, error) {", class.ClassName)
+		w.Writeln("  classTypeId, err := inst.%s()", component.Global.ClassTypeIdMethod)
+		w.Writeln("  if err != nil {")
+		w.Writeln("    return nil, err")
+		w.Writeln("  }")
+		w.Writeln("  switch classTypeId {")
+		for _, derived := range component.Classes {
+			if derived.ClassName == class.ClassName {
+				continue
+			}
+			value := "inst"
+			var parents []string
+			for current := derived; current.ClassName != class.ClassName; {
+				parents = append(parents, current.ClassName)
+				parentName := current.ParentClass
+				found := false
+				for _, candidate := range component.Classes {
+					if candidate.ClassName == parentName && parentName != class.ClassName {
+						current = candidate
+						found = true
+						break
+					}
+				}
+				if !found {
+					break
+				}
+			}
+			for i := len(parents) - 1; i >= 0; i-- {
+				value = fmt.Sprintf("%s{%s}", parents[i], value)
+			}
+			classTypeId, hashString := derived.classTypeId(component.NameSpace)
+			w.Writeln("  case 0x%016X: // first 64 bits of the SHA1 of \"%s\"", classTypeId, hashString)
+			w.Writeln("    return %s, nil", value)
+		}
+		w.Writeln("  }")
+		w.Writeln("  return inst, nil")
+		w.Writeln("}")
+	}
+
+	if !hasGoCallbacks(component) {
+		return
+	}
+	if hasGoMethod(component, "ClearCallbacks") {
+		log.Printf("Omitting the ClearCallbacks method of the Go classes, as the component defines that name")
+		return
+	}
+	w.Writeln("")
+	w.Writeln("// ClearCallbacks releases the Go functions that were passed to methods of inst together with user data.")
+	w.Writeln("// They are kept until then, because the library may still call them. If it does so afterwards, nothing happens.")
+	w.Writeln("func (inst %s) ClearCallbacks() {", class.ClassName)
+	w.Writeln("  removeCallbackContexts(func(context *callbackContext) bool {")
+	w.Writeln("    return context.owner == inst.Ref && context.wrapper.LibraryHandle == inst.wrapperRef.LibraryHandle")
+	w.Writeln("  })")
+	w.Writeln("}")
 }
 
 // WriteCGoAbiMethod writes an ABI method in CGo-Style
@@ -487,7 +1069,7 @@ func WriteCGoAbiMethodDeclaration(method ComponentDefinitionMethod, w LanguageWr
 	}
 
 	w.Writeln("")
-	w.Writeln("%sResult CCall_%s(%sHandle libraryHandle, %s);", NameSpace, CMethodName, NameSpace, strings.Join(parameters, ", "))
+	w.Writeln("%sResult CCall_%s(%s);", NameSpace, CMethodName, strings.Join(append([]string{NameSpace + "Handle libraryHandle"}, parameters...), ", "))
 	w.Writeln("")
 
 	return nil
@@ -518,7 +1100,7 @@ func WriteCGoAbiMethodDefinition(method ComponentDefinitionMethod, w LanguageWri
 	}
 
 	w.Writeln("")
-	w.Writeln("%sResult CCall_%s(%sHandle libraryHandle, %s)", NameSpace, CMethodName, NameSpace, strings.Join(parameters, ", "))
+	w.Writeln("%sResult CCall_%s(%s)", NameSpace, CMethodName, strings.Join(append([]string{NameSpace + "Handle libraryHandle"}, parameters...), ", "))
 	w.Writeln("{")
 	w.Writeln("  if (libraryHandle == 0) ")
 	w.Writeln("    return %s_ERROR_INVALIDCAST;", strings.ToUpper(NameSpace))
@@ -600,11 +1182,12 @@ func writeGoCDefinitions(component ComponentDefinition, w LanguageWriter) error 
 	w.Writeln("")
 	w.Writeln("    return (%sHandle) pWrapperTable;", component.NameSpace)
 	w.Writeln("  }")
+	w.Writeln("  return 0;")
 	w.Writeln("}")
 	w.Writeln("")
 	w.Writeln("void unload%sLibrary (%sHandle nLibraryHandle)", component.NameSpace, component.NameSpace)
 	w.Writeln("{")
-	w.Writeln("  s%sDynamicWrapperTable * pWrapperTable = (s%sDynamicWrapperTable *) malloc (sizeof (s%sDynamicWrapperTable));", component.NameSpace, component.NameSpace, component.NameSpace)
+	w.Writeln("  s%sDynamicWrapperTable * pWrapperTable = (s%sDynamicWrapperTable *) nLibraryHandle;", component.NameSpace, component.NameSpace)
 	w.Writeln("  if (pWrapperTable != NULL) {")
 	w.Writeln("    Release%sWrapperTable (pWrapperTable);", component.NameSpace)
 	w.Writeln("    free (pWrapperTable);")
@@ -641,23 +1224,27 @@ func buildGoWrapper(component ComponentDefinition, w LanguageWriter) error {
 	w.Writeln("")
 	w.Writeln("/*")
 	w.Writeln("#cgo linux LDFLAGS: -ldl")
+	w.Writeln("#include <stdint.h>")
+	w.Writeln("#include <stdlib.h>")
+	w.Writeln("#include <string.h>")
 	w.Writeln("#include \"%s_dynamic.h\"", packageName)
 	w.Writeln("")
-
-	/* TODO!
 
 	err = buildCFuncsForward(component, w)
 	if err != nil {
 		return err
 	}
-	*/
 	w.Writeln("*/")
 	w.Writeln("import \"C\"")
 	w.Writeln("")
 	w.Writeln("import (")
 	w.Writeln("  \"fmt\"")
+	if hasGoCallbacks(component) {
+		w.Writeln("  \"sync/atomic\"")
+	}
 	w.Writeln("  \"unsafe\"")
 	w.Writeln("  \"runtime\"")
+	w.Writeln("  \"sync\"")
 	w.Writeln(")")
 	w.Writeln("")
 	w.Writeln("type ref = C.%sHandle", component.NameSpace)
@@ -670,6 +1257,14 @@ func buildGoWrapper(component ComponentDefinition, w LanguageWriter) error {
 	}
 
 	buildGoErrorHandling(component, w, packageName)
+	w.Writeln("")
+	w.Writeln("// goString returns the string in a buffer that holds count bytes including the terminating zero.")
+	w.Writeln("func goString(buffer []byte, count C.uint32_t) string {")
+	w.Writeln("  if count == 0 || int(count) > len(buffer) {")
+	w.Writeln("    return \"\"")
+	w.Writeln("  }")
+	w.Writeln("  return string(buffer[:count-1])")
+	w.Writeln("}")
 
 	err = buildGoFuncs(component, w)
 	if err != nil {
@@ -681,6 +1276,13 @@ func buildGoWrapper(component ComponentDefinition, w LanguageWriter) error {
 	w.Writeln("type Wrapper struct {")
 	w.Writeln("  _ [0]func() // uncomparable; to make == not compile")
 	w.Writeln("  LibraryHandle ref")
+	w.Writeln("  state *libraryState // shared by all copies of the wrapper")
+	w.Writeln("}")
+	w.Writeln("")
+	w.Writeln("// libraryState keeps finalizers from calling into a library that has been unloaded.")
+	w.Writeln("type libraryState struct {")
+	w.Writeln("  mutex sync.RWMutex")
+	w.Writeln("  unloaded bool")
 	w.Writeln("}")
 
 	for _, class := range component.Classes {
@@ -693,7 +1295,7 @@ func buildGoWrapper(component ComponentDefinition, w LanguageWriter) error {
 	w.Writeln("")
 
 	for _, method := range component.Global.Methods {
-		err := writeGoMethod(method, w, component.NameSpace, packageName, "Wrapper", true)
+		err := writeGoMethod(component, method, w, component.NameSpace, packageName, "Wrapper", true)
 		if err != nil {
 			return err
 		}
@@ -702,6 +1304,13 @@ func buildGoWrapper(component ComponentDefinition, w LanguageWriter) error {
 	w.Writeln("func (wrapper Wrapper) releaseC(r *ref) error {")
 	w.Writeln("  if r == nil || *r == nil {")
 	w.Writeln("    return nil")
+	w.Writeln("  }")
+	w.Writeln("  if wrapper.state != nil {")
+	w.Writeln("    wrapper.state.mutex.RLock()")
+	w.Writeln("    defer wrapper.state.mutex.RUnlock()")
+	w.Writeln("    if wrapper.state.unloaded {")
+	w.Writeln("      return nil")
+	w.Writeln("    }")
 	w.Writeln("  }")
 	w.Writeln("  return wrapper.%s(%s{Ref: *r})", component.Global.ReleaseMethod, component.Global.BaseClassName)
 	w.Writeln("}")
@@ -722,13 +1331,45 @@ func buildGoWrapper(component ComponentDefinition, w LanguageWriter) error {
 
 	w.Writeln("func LoadLibrary (libraryPath string) (Wrapper, error) {")
 	w.Writeln("  var wrapper Wrapper;")
-	w.Writeln("  wrapper.LibraryHandle = C.load%sLibrary (C.CString (libraryPath));", component.NameSpace)
+	w.Writeln("  libraryPathC := C.CString (libraryPath)")
+	w.Writeln("  defer C.free (unsafe.Pointer (libraryPathC))")
+	w.Writeln("  wrapper.LibraryHandle = C.load%sLibrary (libraryPathC);", component.NameSpace)
 	w.Writeln("  if (wrapper.LibraryHandle == nil) {")
 	w.Writeln("    return wrapper, makeError (%s_ERROR_COULDNOTLOADLIBRARY)", strings.ToUpper(component.NameSpace))
 	w.Writeln("  }")
 	w.Writeln("  ")
+	w.Writeln("  wrapper.state = new(libraryState)")
 	w.Writeln("  return wrapper, nil")
 	w.Writeln("  ")
+	w.Writeln("}")
+
+	for _, method := range component.Global.Methods {
+		if method.MethodName == "Unload" {
+			log.Printf("Omitting the Unload method of the Go wrapper, as the component defines a global method of that name")
+			return nil
+		}
+	}
+	w.Writeln("")
+	w.Writeln("// Unload unloads the library. Calling it more than once has no effect.")
+	w.Writeln("// Release all instances first: neither they nor copies of the wrapper may be used afterwards.")
+	w.Writeln("func (wrapper *Wrapper) Unload() {")
+	w.Writeln("  if wrapper.LibraryHandle == nil {")
+	w.Writeln("    return")
+	w.Writeln("  }")
+	w.Writeln("  handle := wrapper.LibraryHandle")
+	w.Writeln("  wrapper.LibraryHandle = nil")
+	w.Writeln("  if wrapper.state != nil {")
+	w.Writeln("    wrapper.state.mutex.Lock()")
+	w.Writeln("    defer wrapper.state.mutex.Unlock()")
+	w.Writeln("    if wrapper.state.unloaded {")
+	w.Writeln("      return")
+	w.Writeln("    }")
+	w.Writeln("    wrapper.state.unloaded = true")
+	w.Writeln("  }")
+	if hasGoCallbacks(component) {
+		w.Writeln("  removeCallbackContexts(func(context *callbackContext) bool { return context.wrapper.LibraryHandle == handle })")
+	}
+	w.Writeln("  C.unload%sLibrary(handle)", component.NameSpace)
 	w.Writeln("}")
 
 	return nil
@@ -899,7 +1540,7 @@ func toGoParam(s string) string {
 	return s
 }
 
-func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace string, packageName string, className string, isGlobal bool) error {
+func writeGoMethod(component ComponentDefinition, method ComponentDefinitionMethod, w LanguageWriter, NameSpace string, packageName string, className string, isGlobal bool) error {
 
 	var errorReturn []string
 	var requiresInitCall bool
@@ -911,6 +1552,35 @@ func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace
 	var parameters []string
 	var declarations []string
 	var preOKReturn []string
+	var unsupportedCallbacks []string
+	var cleanUpCallbacks []string
+
+	wrapperName := "inst.wrapperRef"
+	owner := "inst.Ref"
+	if isGlobal {
+		wrapperName = "wrapper"
+		owner = "nil"
+	}
+
+	// Callbacks are identified by the user data, if both the method and the functiontype have one
+	var callbacksWithUserData []string
+	hasUserData := hasGoUserData(method.Params)
+	hasCallbacks := false
+	for _, param := range method.Params {
+		if param.ParamType != "functiontype" || param.ParamPass != "in" || !isGoCallbackTypeSupported(component, param.ParamClass) {
+			continue
+		}
+		hasCallbacks = true
+		if fn, _ := findGoFunctionType(component, param.ParamClass); hasUserData && hasGoUserData(fn.Params) {
+			callbacksWithUserData = append(callbacksWithUserData, toGoParam(param.ParamName)+" != nil")
+		}
+	}
+	if hasCallbacks {
+		declarations = append(declarations, fmt.Sprintf("_context := &callbackContext{wrapper: %s, owner: %s}", wrapperName, owner))
+	}
+	if !isGlobal {
+		declarations = append(declarations, "defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call")
+	}
 
 	for _, param := range method.Params {
 		param.ParamName = toGoParam(param.ParamName)
@@ -922,12 +1592,77 @@ func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace
 		switch param.ParamPass {
 		case "in":
 			parameters = append(parameters, fmt.Sprintf("%s %s", param.ParamName, tp.Type))
-			if param.ParamType == "basicarray" || param.ParamType == "structarray" {
+			switch param.ParamType {
+			case "basicarray", "structarray":
 				callParam := fmt.Sprintf("C.uint64_t(len(%s))", param.ParamName)
 				callParameters = append(callParameters, callParam)
 				initCallParameters = append(initCallParameters, callParam)
-			} else if param.ParamType == "functiontype" {
-				preOKReturn = append(preOKReturn, fmt.Sprintf("%sFunc = %s", lowerFirst(param.ParamClass), param.ParamName))
+
+				pointer := fmt.Sprintf("_%sPtr", param.ParamName)
+				declarations = append(declarations, fmt.Sprintf("var %s %s", pointer, tp.CType))
+				declarations = append(declarations, fmt.Sprintf("if len(%s) > 0 {", param.ParamName))
+				if param.ParamType == "structarray" && needsGoStructConversionByName(component, param.ParamClass) {
+					buffer := fmt.Sprintf("_%sBuffer", param.ParamName)
+					declarations = append(declarations, fmt.Sprintf("  %s := make([]byte, len(%s)*C.sizeof_%s)", buffer, param.ParamName, strings.TrimPrefix(tp.CType, "*C.")))
+					declarations = append(declarations, fmt.Sprintf("  for i := range %s {", param.ParamName))
+					declarations = append(declarations, fmt.Sprintf("    %s[i].writeC(unsafe.Pointer(&%s[i*C.sizeof_%s]))", param.ParamName, buffer, strings.TrimPrefix(tp.CType, "*C.")))
+					declarations = append(declarations, "  }")
+					declarations = append(declarations, fmt.Sprintf("  %s = (%s)(unsafe.Pointer(&%s[0]))", pointer, tp.CType, buffer))
+				} else {
+					declarations = append(declarations, fmt.Sprintf("  %s = %s", pointer, tp.GoToC))
+				}
+				declarations = append(declarations, "}")
+				tp.GoToC = pointer
+			case "struct":
+				if needsGoStructConversionByName(component, param.ParamClass) {
+					value := fmt.Sprintf("_%sStruct", param.ParamName)
+					declarations = append(declarations, fmt.Sprintf("var %s %s", value, tp.CType))
+					declarations = append(declarations, fmt.Sprintf("%s.writeC(unsafe.Pointer(&%s))", param.ParamName, value))
+					tp.GoToC = "&" + value
+				}
+			case "string":
+				value := fmt.Sprintf("_%sBytes", param.ParamName)
+				declarations = append(declarations, fmt.Sprintf("%s := append([]byte(%s), 0)", value, param.ParamName))
+				tp.GoToC = fmt.Sprintf("(%s)(unsafe.Pointer(&%s[0]))", tp.CType, value)
+			case "class":
+				declarations = append(declarations, fmt.Sprintf("defer runtime.KeepAlive(%s.gcPtr)", param.ParamName))
+			case "optionalclass":
+				value := fmt.Sprintf("_%sRef", param.ParamName)
+				declarations = append(declarations, fmt.Sprintf("var %s ref", value))
+				declarations = append(declarations, fmt.Sprintf("if %s != nil {", param.ParamName))
+				declarations = append(declarations, fmt.Sprintf("  %s = %s.Ref", value, param.ParamName))
+				declarations = append(declarations, fmt.Sprintf("  defer runtime.KeepAlive(%s.gcPtr)", param.ParamName))
+				declarations = append(declarations, "}")
+				tp.GoToC = value
+			case "pointer":
+				if param.ParamName == toGoParam(goUserDataParam) && len(callbacksWithUserData) > 0 {
+					declarations = append(declarations, fmt.Sprintf("if %s {", strings.Join(callbacksWithUserData, " || ")))
+					declarations = append(declarations, fmt.Sprintf("  %s = _context.register(%s)", param.ParamName, param.ParamName))
+					declarations = append(declarations, "}")
+					cleanUpCallbacks = append(cleanUpCallbacks, "_context.remove()")
+				}
+			case "functiontype":
+				fn, _ := findGoFunctionType(component, param.ParamClass)
+				if isGoCallbackTypeSupported(component, param.ParamClass) {
+					pointer := fmt.Sprintf("_%sPtr", param.ParamName)
+					declarations = append(declarations, fmt.Sprintf("var %s %s", pointer, tp.CType))
+					usesSlot := !hasUserData || !hasGoUserData(fn.Params)
+					if usesSlot {
+						declarations = append(declarations, fmt.Sprintf("_%sRestore := func() {}", param.ParamName))
+						cleanUpCallbacks = append(cleanUpCallbacks, fmt.Sprintf("_%sRestore()", param.ParamName))
+					}
+					declarations = append(declarations, fmt.Sprintf("if %s != nil {", param.ParamName))
+					declarations = append(declarations, fmt.Sprintf("  _context.%sFunc = %s", lowerFirst(param.ParamClass), param.ParamName))
+					declarations = append(declarations, fmt.Sprintf("  %s = (%s)(C.%s)", pointer, tp.CType, lowerFirst(param.ParamClass)))
+					if usesSlot {
+						declarations = append(declarations, fmt.Sprintf("  _%sRestore = set%sSlot(_context)", param.ParamName, param.ParamClass))
+					}
+					declarations = append(declarations, "}")
+					tp.GoToC = pointer
+				} else {
+					unsupportedCallbacks = append(unsupportedCallbacks, param.ParamName)
+					tp.GoToC = "nil"
+				}
 			}
 			callParameters = append(callParameters, tp.GoToC)
 			initCallParameters = append(initCallParameters, tp.GoToC)
@@ -943,7 +1678,14 @@ func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace
 				callParameters = append(callParameters, callParam)
 				initCallParameters = append(initCallParameters, callParam)
 
-				returnValues = append(returnValues, tp.CToGo)
+				if param.ParamType == "struct" && needsGoStructConversionByName(component, param.ParamClass) {
+					value := fmt.Sprintf("_%sStruct", param.ParamName)
+					preOKReturn = append(preOKReturn, fmt.Sprintf("var %s %s", value, param.ParamClass))
+					preOKReturn = append(preOKReturn, fmt.Sprintf("%s.readC(unsafe.Pointer(&%s))", value, param.ParamName))
+					returnValues = append(returnValues, value)
+				} else {
+					returnValues = append(returnValues, tp.CToGo)
+				}
 
 			case "string":
 				requiresInitCall = true
@@ -953,10 +1695,10 @@ func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace
 				initCallParameters = append(initCallParameters, fmt.Sprintf("0, &neededfor%s, nil", param.ParamName))
 				callParameters = append(callParameters, fmt.Sprintf("bufferSize%s, &filledin%s, (%s)(unsafe.Pointer(&buffer%s[0]))", param.ParamName, param.ParamName, tp.CType, param.ParamName))
 
-				initCallLines = append(initCallLines, fmt.Sprintf("bufferSize%s := neededfor%s", param.ParamName, param.ParamName))
+				initCallLines = append(initCallLines, fmt.Sprintf("bufferSize%s := neededfor%s + 1 // never empty", param.ParamName, param.ParamName))
 				initCallLines = append(initCallLines, fmt.Sprintf("buffer%s := make([]byte, bufferSize%s)", param.ParamName, param.ParamName))
 
-				returnValues = append(returnValues, fmt.Sprintf("string(buffer%s[:(filledin%s-1)])", param.ParamName, param.ParamName))
+				returnValues = append(returnValues, fmt.Sprintf("goString(buffer%s, filledin%s)", param.ParamName, param.ParamName))
 
 			case "basicarray", "structarray":
 				parameters = append(parameters, fmt.Sprintf("%s %s", param.ParamName, tp.Type))
@@ -969,7 +1711,25 @@ func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace
 				initCallLines = append(initCallLines, fmt.Sprintf(" %s = append(%s, make(%s, int(%s)-len(%s))...)", param.ParamName, param.ParamName, tp.Type, needSizeVar, param.ParamName))
 				initCallLines = append(initCallLines, "}")
 				initCallParameters = append(initCallParameters, fmt.Sprintf("0, &%s, nil", needSizeVar))
-				callParameters = append(callParameters, fmt.Sprintf("%s, nil, (%s)(unsafe.Pointer(&%s[0]))", needSizeVar, tp.CType, param.ParamName))
+				pointer := fmt.Sprintf("_%sPtr", param.ParamName)
+				initCallLines = append(initCallLines, fmt.Sprintf("var %s %s", pointer, tp.CType))
+				initCallLines = append(initCallLines, fmt.Sprintf("if %s > 0 {", needSizeVar))
+				if param.ParamType == "structarray" && needsGoStructConversionByName(component, param.ParamClass) {
+					buffer := fmt.Sprintf("_%sBuffer", param.ParamName)
+					declarations = append(declarations, fmt.Sprintf("var %s []byte // C structs have no padding, but cgo rounds up their size", buffer))
+					initCallLines = append(initCallLines, fmt.Sprintf("  %s = make([]byte, int(%s)*C.sizeof_%s)", buffer, needSizeVar, strings.TrimPrefix(tp.CType, "*C.")))
+					initCallLines = append(initCallLines, fmt.Sprintf("  %s = (%s)(unsafe.Pointer(&%s[0]))", pointer, tp.CType, buffer))
+					preOKReturn = append(preOKReturn, fmt.Sprintf("for i := 0; i < int(%s); i++ {", needSizeVar))
+					preOKReturn = append(preOKReturn, fmt.Sprintf("  %s[i].readC(unsafe.Pointer(&%s[i*C.sizeof_%s]))", param.ParamName, buffer, strings.TrimPrefix(tp.CType, "*C.")))
+					preOKReturn = append(preOKReturn, "}")
+				} else {
+					initCallLines = append(initCallLines, fmt.Sprintf("  %s = (%s)(unsafe.Pointer(&%s[0]))", pointer, tp.CType, param.ParamName))
+				}
+				initCallLines = append(initCallLines, "}")
+				// without a buffer, the library needs a place for the count
+				filledVar := fmt.Sprintf("filledin%s", param.ParamName)
+				declarations = append(declarations, fmt.Sprintf("var %s C.uint64_t", filledVar))
+				callParameters = append(callParameters, fmt.Sprintf("%s, &%s, %s", needSizeVar, filledVar, pointer))
 
 				returnValues = append(returnValues, fmt.Sprintf("%s[:int(%s)]", param.ParamName, needSizeVar))
 
@@ -1034,6 +1794,11 @@ func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace
 		implmethodname += strings.ToLower(className) + "_"
 	}
 	implmethodname += strings.ToLower(method.MethodName)
+	for _, callback := range unsupportedCallbacks {
+		w.Writeln("  if %s != nil {", callback)
+		w.Writeln("    return %s", strings.Join(append(append([]string{}, errorReturn[:len(errorReturn)-1]...), fmt.Sprintf("makeError(%s_ERROR_NOTIMPLEMENTED)", strings.ToUpper(NameSpace))), ", "))
+		w.Writeln("  }")
+	}
 	w.Writelns("  ", declarations)
 	retInst := ":"
 	if requiresInitCall {
@@ -1044,6 +1809,7 @@ func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace
 		}
 
 		w.Writeln("  if ret != 0 {")
+		w.Writelns("    ", cleanUpCallbacks)
 		w.Writeln("    return %s", strings.Join(errorReturn, ", "))
 		w.Writeln("  }")
 		w.Writelns("  ", initCallLines)
@@ -1057,6 +1823,7 @@ func writeGoMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace
 	}
 
 	w.Writeln("  if ret != 0 {")
+	w.Writelns("    ", cleanUpCallbacks)
 	w.Writeln("    return %s", strings.Join(errorReturn, ", "))
 	w.Writeln("  }")
 	w.Writelns("  ", preOKReturn)

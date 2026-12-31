@@ -19,6 +19,9 @@ package libunittest
 
 /*
 #cgo linux LDFLAGS: -ldl
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "libunittest_dynamic.h"
 
 */
@@ -28,6 +31,7 @@ import (
 	"fmt"
 	"unsafe"
 	"runtime"
+	"sync"
 )
 
 type ref = C.LibUnitTestHandle
@@ -47,6 +51,28 @@ type TestStruct struct {
 	X uint32
 	Y float64
 	Z float64
+}
+
+// readC reads the struct from the memory of its C counterpart, which has no padding.
+func (s *TestStruct) readC(p unsafe.Pointer) {
+	offset := uintptr(0)
+  *(*[4]byte)(unsafe.Pointer(&s.X)) = *(*[4]byte)(unsafe.Pointer(uintptr(p) + offset))
+  offset += 4
+  *(*[8]byte)(unsafe.Pointer(&s.Y)) = *(*[8]byte)(unsafe.Pointer(uintptr(p) + offset))
+  offset += 8
+  *(*[8]byte)(unsafe.Pointer(&s.Z)) = *(*[8]byte)(unsafe.Pointer(uintptr(p) + offset))
+  offset += 8
+}
+
+// writeC writes the struct to the memory of its C counterpart, which has no padding.
+func (s *TestStruct) writeC(p unsafe.Pointer) {
+	offset := uintptr(0)
+  *(*[4]byte)(unsafe.Pointer(uintptr(p) + offset)) = *(*[4]byte)(unsafe.Pointer(&s.X))
+  offset += 4
+  *(*[8]byte)(unsafe.Pointer(uintptr(p) + offset)) = *(*[8]byte)(unsafe.Pointer(&s.Y))
+  offset += 8
+  *(*[8]byte)(unsafe.Pointer(uintptr(p) + offset)) = *(*[8]byte)(unsafe.Pointer(&s.Z))
+  offset += 8
 }
 
 // Error constants for LibUnitTest.
@@ -96,10 +122,25 @@ func makeError(errorcode uint32) error {
 	return &WrappedError{errorcode, errorMessage(uint32(errorcode))}
 }
 
+// goString returns the string in a buffer that holds count bytes including the terminating zero.
+func goString(buffer []byte, count C.uint32_t) string {
+	if count == 0 || int(count) > len(buffer) {
+		return ""
+	}
+	return string(buffer[:count-1])
+}
+
 // Wrapper represents the number wrapper
 type Wrapper struct {
 	_ [0]func() // uncomparable; to make == not compile
 	LibraryHandle ref
+	state *libraryState // shared by all copies of the wrapper
+}
+
+// libraryState keeps finalizers from calling into a library that has been unloaded.
+type libraryState struct {
+	mutex sync.RWMutex
+	unloaded bool
 }
 
 // Base represents a LibUnitTest class.
@@ -131,8 +172,23 @@ func (inst Base) Release() error {
 func (inst Base) Equal(w Base) bool {
 	return inst.Ref == w.Ref
 }
+
+// AsDerived returns inst as a value of its most derived class. Use a type switch or type assertion on the result.
+// The result shares the C pointer with inst, so release only one of them.
+func (inst Base) AsDerived() (interface{}, error) {
+	classTypeId, err := inst.ClassTypeId()
+	if err != nil {
+		return nil, err
+	}
+	switch classTypeId {
+	case 0x7F4DF478E28956D1: // first 64 bits of the SHA1 of "LibUnitTest::TestClass"
+		return TestClass{inst}, nil
+	}
+	return inst, nil
+}
 // ClassTypeId get Class Type Id.
 func (inst Base) ClassTypeId() (uint64, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var classTypeId C.uint64_t
 	ret := C.CCall_libunittest_base_classtypeid(inst.wrapperRef.LibraryHandle, inst.Ref, &classTypeId)
 	if ret != 0 {
@@ -153,6 +209,7 @@ func (wrapper Wrapper) NewTestClass(r ref) TestClass {
 
 // Value returns the value of the number.
 func (inst TestClass) Value() (float64, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var value C.double
 	ret := C.CCall_libunittest_testclass_value(inst.wrapperRef.LibraryHandle, inst.Ref, &value)
 	if ret != 0 {
@@ -163,6 +220,7 @@ func (inst TestClass) Value() (float64, error) {
 
 // SetValue sets the value of the number.
 func (inst TestClass) SetValue(value float64) error {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	ret := C.CCall_libunittest_testclass_setvalue(inst.wrapperRef.LibraryHandle, inst.Ref, C.double(value))
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -172,6 +230,7 @@ func (inst TestClass) SetValue(value float64) error {
 
 // SetValueInt sets the value of the number.
 func (inst TestClass) SetValueInt(value int64) error {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	ret := C.CCall_libunittest_testclass_setvalueint(inst.wrapperRef.LibraryHandle, inst.Ref, C.int64_t(value))
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -181,7 +240,9 @@ func (inst TestClass) SetValueInt(value int64) error {
 
 // SetValueString sets the value of the number by a specified string.
 func (inst TestClass) SetValueString(value string) error {
-	ret := C.CCall_libunittest_testclass_setvaluestring(inst.wrapperRef.LibraryHandle, inst.Ref, (*C.char)(unsafe.Pointer(&[]byte(value)[0])))
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
+	_valueBytes := append([]byte(value), 0)
+	ret := C.CCall_libunittest_testclass_setvaluestring(inst.wrapperRef.LibraryHandle, inst.Ref, (*C.char)(unsafe.Pointer(&_valueBytes[0])))
 	if ret != 0 {
 		return makeError(uint32(ret))
 	}
@@ -190,6 +251,7 @@ func (inst TestClass) SetValueString(value string) error {
 
 // UnitTest1 passes basic types and outputs them again.
 func (inst TestClass) UnitTest1(value1 uint8, value2 uint16, value3 uint32, value4 uint64) (uint8, uint16, uint32, uint64, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var outValue1 C.uint8_t
 	var outValue2 C.uint16_t
 	var outValue3 C.uint32_t
@@ -203,6 +265,7 @@ func (inst TestClass) UnitTest1(value1 uint8, value2 uint16, value3 uint32, valu
 
 // UnitTest2 passes basic types and outputs them again.
 func (inst TestClass) UnitTest2(value1 int8, value2 int16, value3 int32, value4 int64) (int8, int16, int32, int64, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var outValue1 C.int8_t
 	var outValue2 C.int16_t
 	var outValue3 C.int32_t
@@ -216,6 +279,7 @@ func (inst TestClass) UnitTest2(value1 int8, value2 int16, value3 int32, value4 
 
 // UnitTest3 passes basic types and outputs them again.
 func (inst TestClass) UnitTest3(value1 bool, value2 float32, value3 float64, value4 TestEnum) (bool, float32, float64, TestEnum, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var outValue1 C.bool
 	var outValue2 C.float
 	var outValue3 C.double
@@ -229,23 +293,25 @@ func (inst TestClass) UnitTest3(value1 bool, value2 float32, value3 float64, val
 
 // UnitTest4 passes a string and outputs it again.
 func (inst TestClass) UnitTest4(value string) (string, string, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
+	_valueBytes := append([]byte(value), 0)
 	var neededforoutValue C.uint32_t
 	var filledinoutValue C.uint32_t
 	var neededforreturnValue C.uint32_t
 	var filledinreturnValue C.uint32_t
-	ret := C.CCall_libunittest_testclass_unittest4(inst.wrapperRef.LibraryHandle, inst.Ref, (*C.char)(unsafe.Pointer(&[]byte(value)[0])), 0, &neededforoutValue, nil, 0, &neededforreturnValue, nil)
+	ret := C.CCall_libunittest_testclass_unittest4(inst.wrapperRef.LibraryHandle, inst.Ref, (*C.char)(unsafe.Pointer(&_valueBytes[0])), 0, &neededforoutValue, nil, 0, &neededforreturnValue, nil)
 	if ret != 0 {
 		return "", "", makeError(uint32(ret))
 	}
-	bufferSizeoutValue := neededforoutValue
+	bufferSizeoutValue := neededforoutValue + 1 // never empty
 	bufferoutValue := make([]byte, bufferSizeoutValue)
-	bufferSizereturnValue := neededforreturnValue
+	bufferSizereturnValue := neededforreturnValue + 1 // never empty
 	bufferreturnValue := make([]byte, bufferSizereturnValue)
-	ret = C.CCall_libunittest_testclass_unittest4(inst.wrapperRef.LibraryHandle, inst.Ref, (*C.char)(unsafe.Pointer(&[]byte(value)[0])), bufferSizeoutValue, &filledinoutValue, (*C.char)(unsafe.Pointer(&bufferoutValue[0])), bufferSizereturnValue, &filledinreturnValue, (*C.char)(unsafe.Pointer(&bufferreturnValue[0])))
+	ret = C.CCall_libunittest_testclass_unittest4(inst.wrapperRef.LibraryHandle, inst.Ref, (*C.char)(unsafe.Pointer(&_valueBytes[0])), bufferSizeoutValue, &filledinoutValue, (*C.char)(unsafe.Pointer(&bufferoutValue[0])), bufferSizereturnValue, &filledinreturnValue, (*C.char)(unsafe.Pointer(&bufferreturnValue[0])))
 	if ret != 0 {
 		return "", "", makeError(uint32(ret))
 	}
-	return string(bufferoutValue[:(filledinoutValue-1)]), string(bufferreturnValue[:(filledinreturnValue-1)]), nil
+	return goString(bufferoutValue, filledinoutValue), goString(bufferreturnValue, filledinreturnValue), nil
 }
 
 
@@ -263,6 +329,7 @@ func (wrapper Wrapper) GetVersion() (uint32, uint32, uint32, error) {
 
 // GetLastError returns the last error recorded on this object.
 func (wrapper Wrapper) GetLastError(instance Base) (string, bool, error) {
+	defer runtime.KeepAlive(instance.gcPtr)
 	var neededforerrorMessage C.uint32_t
 	var filledinerrorMessage C.uint32_t
 	var hasError C.bool
@@ -270,17 +337,18 @@ func (wrapper Wrapper) GetLastError(instance Base) (string, bool, error) {
 	if ret != 0 {
 		return "", false, makeError(uint32(ret))
 	}
-	bufferSizeerrorMessage := neededforerrorMessage
+	bufferSizeerrorMessage := neededforerrorMessage + 1 // never empty
 	buffererrorMessage := make([]byte, bufferSizeerrorMessage)
 	ret = C.CCall_libunittest_getlasterror(wrapper.LibraryHandle, instance.Ref, bufferSizeerrorMessage, &filledinerrorMessage, (*C.char)(unsafe.Pointer(&buffererrorMessage[0])), &hasError)
 	if ret != 0 {
 		return "", false, makeError(uint32(ret))
 	}
-	return string(buffererrorMessage[:(filledinerrorMessage-1)]), bool(hasError), nil
+	return goString(buffererrorMessage, filledinerrorMessage), bool(hasError), nil
 }
 
 // ReleaseInstance releases shared ownership of an Instance.
 func (wrapper Wrapper) ReleaseInstance(instance Base) error {
+	defer runtime.KeepAlive(instance.gcPtr)
 	ret := C.CCall_libunittest_releaseinstance(wrapper.LibraryHandle, instance.Ref)
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -290,6 +358,7 @@ func (wrapper Wrapper) ReleaseInstance(instance Base) error {
 
 // AcquireInstance acquires shared ownership of an Instance.
 func (wrapper Wrapper) AcquireInstance(instance Base) error {
+	defer runtime.KeepAlive(instance.gcPtr)
 	ret := C.CCall_libunittest_acquireinstance(wrapper.LibraryHandle, instance.Ref)
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -299,7 +368,8 @@ func (wrapper Wrapper) AcquireInstance(instance Base) error {
 
 // InjectComponent injects an imported component for usage within this component.
 func (wrapper Wrapper) InjectComponent(nameSpace string, symbolAddressMethod uintptr) error {
-	ret := C.CCall_libunittest_injectcomponent(wrapper.LibraryHandle, (*C.char)(unsafe.Pointer(&[]byte(nameSpace)[0])), (C.LibUnitTest_pvoid)(symbolAddressMethod))
+	_nameSpaceBytes := append([]byte(nameSpace), 0)
+	ret := C.CCall_libunittest_injectcomponent(wrapper.LibraryHandle, (*C.char)(unsafe.Pointer(&_nameSpaceBytes[0])), (C.LibUnitTest_pvoid)(symbolAddressMethod))
 	if ret != 0 {
 		return makeError(uint32(ret))
 	}
@@ -330,6 +400,13 @@ func (wrapper Wrapper) releaseC(r *ref) error {
 	if r == nil || *r == nil {
 		return nil
 	}
+	if wrapper.state != nil {
+		wrapper.state.mutex.RLock()
+		defer wrapper.state.mutex.RUnlock()
+		if wrapper.state.unloaded {
+			return nil
+		}
+	}
 	return wrapper.ReleaseInstance(Base{Ref: *r})
 }
 
@@ -348,11 +425,33 @@ func (wrapper Wrapper) CheckBinaryVersion() error {
 
 func LoadLibrary (libraryPath string) (Wrapper, error) {
 	var wrapper Wrapper;
-	wrapper.LibraryHandle = C.loadLibUnitTestLibrary (C.CString (libraryPath));
+	libraryPathC := C.CString (libraryPath)
+	defer C.free (unsafe.Pointer (libraryPathC))
+	wrapper.LibraryHandle = C.loadLibUnitTestLibrary (libraryPathC);
 	if (wrapper.LibraryHandle == nil) {
 		return wrapper, makeError (LIBUNITTEST_ERROR_COULDNOTLOADLIBRARY)
 	}
 	
+	wrapper.state = new(libraryState)
 	return wrapper, nil
 	
+}
+
+// Unload unloads the library. Calling it more than once has no effect.
+// Release all instances first: neither they nor copies of the wrapper may be used afterwards.
+func (wrapper *Wrapper) Unload() {
+	if wrapper.LibraryHandle == nil {
+		return
+	}
+	handle := wrapper.LibraryHandle
+	wrapper.LibraryHandle = nil
+	if wrapper.state != nil {
+		wrapper.state.mutex.Lock()
+		defer wrapper.state.mutex.Unlock()
+		if wrapper.state.unloaded {
+			return
+		}
+		wrapper.state.unloaded = true
+	}
+	C.unloadLibUnitTestLibrary(handle)
 }
