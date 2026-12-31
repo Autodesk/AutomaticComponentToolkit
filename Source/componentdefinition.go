@@ -674,6 +674,16 @@ func (component *ComponentDefinition) checkFunctionTypes() (error) {
 		functionLowerNameList[strings.ToLower(function.FunctionName)] = true
 		(*functionNameList)[function.FunctionName] = true
 	}
+
+	// The parameters may refer to functiontypes that are defined later, so check them once all names are known
+	for _, function := range functions {
+		for _, param := range function.Params {
+			err := component.checkParamType(param, fmt.Sprintf("functiontype \"%s\"", function.FunctionName))
+			if err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -747,6 +757,53 @@ func checkDuplicateNames(nameMaps NameMaps) (error) {
 	return nil
 }
 
+// checkParamType checks that the type of a parameter is known, and that the class, enum, struct or functiontype it refers to is defined.
+// owner describes the method or functiontype the parameter belongs to and is used in the error messages.
+func (component *ComponentDefinition) checkParamType(param ComponentDefinitionParam, owner string) (error) {
+	if (isScalarType(param.ParamType) || param.ParamType == "string") {
+		// okay
+	} else if (param.ParamType == "basicarray") {
+		if !isScalarType(param.ParamClass) {
+			return fmt.Errorf("parameter \"%s\" for %s is an unknown basic type \"%s\"", param.ParamName, owner, param.ParamClass);
+		}
+	} else {
+		currentNameMaps := component.NameMapsLookup
+
+		namespace, paramClassName, err := decomposeParamClassName(param.ParamClass)
+		if err != nil {
+			return err
+		}
+		if len(namespace)>0 {
+			if subComponent, ok := component.ImportedComponentDefinitions[namespace]; ok {
+				currentNameMaps = subComponent.NameMapsLookup
+			} else {
+				return fmt.Errorf("parameter \"%s\" of %s is of unknown class \"%s\": unknown namespace \"%s\"", param.ParamName, owner, param.ParamClass, namespace)
+			}
+		}
+
+		if (param.ParamType == "class" || param.ParamType == "optionalclass" ) {
+			if (currentNameMaps.classMap[paramClassName] != true) {
+				return fmt.Errorf("parameter \"%s\" of %s is of unknown class \"%s\"", param.ParamName, owner, param.ParamClass)
+			}
+		} else if (param.ParamType == "enum") || (param.ParamType == "enumarray") {
+			if (currentNameMaps.enumMap[paramClassName] != true) {
+				return fmt.Errorf("parameter \"%s\" for %s is an unknown enum \"%s\"", param.ParamName, owner, param.ParamClass)
+			}
+		} else if (param.ParamType == "structarray") || (param.ParamType == "struct") {
+			if (currentNameMaps.structMap[paramClassName] != true) {
+				return fmt.Errorf("parameter \"%s\" for %s is an unknown struct \"%s\"", param.ParamName, owner, param.ParamClass)
+			}
+		} else if (param.ParamType == "functiontype") {
+			if (currentNameMaps.functionTypeMap[paramClassName] != true) {
+				return fmt.Errorf("parameter \"%s\" for %s is an unknown function type \"%s\"", param.ParamName, owner, param.ParamClass)
+			}
+		} else {
+			return fmt.Errorf("parameter \"%s\" of %s is of unknown type \"%s\"", param.ParamName, owner, param.ParamType)
+		}
+	}
+	return nil
+}
+
 func (component *ComponentDefinition) checkMethod(method ComponentDefinitionMethod, className string) (error) {
 	if !nameIsValidIdentifier(method.MethodName) {
 		return fmt.Errorf ("invalid name for method \"%s.%s\"", className, method.MethodName);
@@ -769,48 +826,10 @@ func (component *ComponentDefinition) checkMethod(method ComponentDefinitionMeth
 		}
 		paramNameList[strings.ToLower(param.ParamName)] = true
 
-		if (isScalarType(param.ParamType) || param.ParamType == "string") {
-			// okay
-		} else if (param.ParamType == "basicarray") {
-			if !isScalarType(param.ParamClass) {
-				return fmt.Errorf("parameter \"%s\" for method \"%s.%s\" is an unknown basic type \"%s\"", param.ParamName, className, method.MethodName, param.ParamClass);
-			}
-		} else {
-			currentNameMaps := component.NameMapsLookup
-
-			namespace, paramClassName, err := decomposeParamClassName(param.ParamClass)
-			if err != nil {
-				return err
-			}
-			if len(namespace)>0 {
-				if subComponent, ok := component.ImportedComponentDefinitions[namespace]; ok {
-					currentNameMaps = subComponent.NameMapsLookup
-				} else {
-					return fmt.Errorf("parameter \"%s\" of method \"%s.%s\" is of unknown class \"%s\": unknown namespace \"%s\"", param.ParamName, className, method.MethodName, param.ParamClass, namespace)
-				}
-			}
-
-			if (param.ParamType == "class" || param.ParamType == "optionalclass" ) {
-				if (currentNameMaps.classMap[paramClassName] != true) {
-					return fmt.Errorf("parameter \"%s\" of method \"%s.%s\" is of unknown class \"%s\"", param.ParamName, className, method.MethodName, param.ParamClass)
-				}
-			} else if (param.ParamType == "enum") || (param.ParamType == "enumarray") {
-				if (currentNameMaps.enumMap[paramClassName] != true) {
-					return fmt.Errorf("parameter \"%s\" for method \"%s.%s\" is an unknown enum \"%s\"", param.ParamName, className, method.MethodName, param.ParamClass)
-				}
-			} else if (param.ParamType == "structarray") || (param.ParamType == "struct") {
-				if (currentNameMaps.structMap[paramClassName] != true) {
-					return fmt.Errorf("parameter \"%s\" for method \"%s.%s\" is an unknown struct \"%s\"", param.ParamName, className, method.MethodName, param.ParamClass)
-				}
-			} else if (param.ParamType == "functiontype") {
-				if (currentNameMaps.functionTypeMap[paramClassName] != true) {
-					return fmt.Errorf("parameter \"%s\" for method \"%s.%s\" is an unknown function type \"%s\"", param.ParamName, className, method.MethodName, param.ParamClass)
-				}
-			} else {
-				return fmt.Errorf("parameter \"%s\" of method \"%s.%s\" is of unknown type \"%s\"", param.ParamName, className, method.MethodName, param.ParamType)
-			}
+		err := component.checkParamType(param, fmt.Sprintf("method \"%s.%s\"", className, method.MethodName))
+		if err != nil {
+			return err
 		}
-
 	}
 	
 	
