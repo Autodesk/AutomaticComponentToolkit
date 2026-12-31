@@ -666,7 +666,7 @@ func (component *ComponentDefinition) checkFunctionTypes() (error) {
 			return fmt.Errorf ("invalid function description \"%s\" in functiontype \"%s\"", function.FunctionDescription, function.FunctionName);
 		}
 		for _, param := range function.Params {
-			if len(param.ParamDescription) > 0 && !descriptionIsValid(param.ParamDescription) {
+			if !commentTextIsSafe(param.ParamDescription) {
 				return fmt.Errorf("invalid description for parameter \"%s\" in functiontype \"%s\"", param.ParamName, function.FunctionName)
 			}
 		}
@@ -761,7 +761,7 @@ func (component *ComponentDefinition) checkMethod(method ComponentDefinitionMeth
 		if !nameIsValidIdentifier(param.ParamName) {
 			return fmt.Errorf("invalid param name \"%s\" in method \"%s.%s\"", param.ParamName, className, method.MethodName);
 		}
-		if len(param.ParamDescription) > 0 && !descriptionIsValid(param.ParamDescription) {
+		if !commentTextIsSafe(param.ParamDescription) {
 			return fmt.Errorf("invalid description for parameter \"%s.%s(... %s ...)\"", className, method.MethodName, param.ParamName);
 		}
 		if (paramNameList[strings.ToLower(param.ParamName)]) {
