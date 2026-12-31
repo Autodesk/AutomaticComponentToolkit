@@ -138,7 +138,7 @@ public class Factory extends Base {
 	 */
 	public Square maybeCreateSquare(boolean create) throws KitchenSinkException {
 		Pointer bufferInstance = new Memory(8);
-		mWrapper.checkError(this, mWrapper.kitchensink_factory_maybecreatesquare.invokeInt(new java.lang.Object[]{mHandle, create, bufferInstance}));
+		mWrapper.checkError(this, mWrapper.kitchensink_factory_maybecreatesquare.invokeInt(new java.lang.Object[]{mHandle, (byte)(create ? 1 : 0), bufferInstance}));
 		Pointer valueInstance = bufferInstance.getPointer(0);
 		Square instance = null;
 		if (valueInstance != Pointer.NULL) {
@@ -156,7 +156,7 @@ public class Factory extends Base {
 	 */
 	public Shape maybeCreateShape(boolean create) throws KitchenSinkException {
 		Pointer bufferInstance = new Memory(8);
-		mWrapper.checkError(this, mWrapper.kitchensink_factory_maybecreateshape.invokeInt(new java.lang.Object[]{mHandle, create, bufferInstance}));
+		mWrapper.checkError(this, mWrapper.kitchensink_factory_maybecreateshape.invokeInt(new java.lang.Object[]{mHandle, (byte)(create ? 1 : 0), bufferInstance}));
 		Pointer valueInstance = bufferInstance.getPointer(0);
 		Shape instance = null;
 		if (valueInstance != Pointer.NULL) {

@@ -572,7 +572,13 @@ func writeJavaClassMethodImplementation(method ComponentDefinitionMethod, w Lang
 		case "in":
 
 			switch param.ParamType {
-			case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "single", "bool", "double", "pointer":
+			case "bool":
+				// JNA passes a Boolean as -1, but a C bool must be 0 or 1
+				value := "(byte)(" + MakeFirstLowerCase(param.ParamName) + " ? 1 : 0)"
+				callFunctionParameters = callFunctionParameters + value
+				initCallParameters = initCallParameters + value
+
+			case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "single", "double", "pointer":
 				callFunctionParameters = callFunctionParameters + MakeFirstLowerCase(param.ParamName)
 				initCallParameters = initCallParameters + MakeFirstLowerCase(param.ParamName)
 

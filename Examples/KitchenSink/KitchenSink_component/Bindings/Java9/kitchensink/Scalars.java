@@ -50,7 +50,7 @@ public class Scalars extends Base {
 	 */
 	public double addAll(boolean boolValue, byte uInt8Value, char uInt16Value, int uInt32Value, long uInt64Value, byte int8Value, short int16Value, int int32Value, long int64Value, float singleValue, double doubleValue) throws KitchenSinkException {
 		Pointer bufferSum = new Memory(8);
-		mWrapper.checkError(this, mWrapper.kitchensink_scalars_addall.invokeInt(new java.lang.Object[]{mHandle, boolValue, uInt8Value, uInt16Value, uInt32Value, uInt64Value, int8Value, int16Value, int32Value, int64Value, singleValue, doubleValue, bufferSum}));
+		mWrapper.checkError(this, mWrapper.kitchensink_scalars_addall.invokeInt(new java.lang.Object[]{mHandle, (byte)(boolValue ? 1 : 0), uInt8Value, uInt16Value, uInt32Value, uInt64Value, int8Value, int16Value, int32Value, int64Value, singleValue, doubleValue, bufferSum}));
 		return bufferSum.getDouble(0);
 	}
 
@@ -83,7 +83,7 @@ public class Scalars extends Base {
 		Pointer bufferOutInt64Value = new Memory(8);
 		Pointer bufferOutSingleValue = new Memory(4);
 		Pointer bufferOutDoubleValue = new Memory(8);
-		mWrapper.checkError(this, mWrapper.kitchensink_scalars_echoall.invokeInt(new java.lang.Object[]{mHandle, boolValue, uInt8Value, uInt16Value, uInt32Value, uInt64Value, int8Value, int16Value, int32Value, int64Value, singleValue, doubleValue, bufferOutBoolValue, bufferOutUInt8Value, bufferOutUInt16Value, bufferOutUInt32Value, bufferOutUInt64Value, bufferOutInt8Value, bufferOutInt16Value, bufferOutInt32Value, bufferOutInt64Value, bufferOutSingleValue, bufferOutDoubleValue}));
+		mWrapper.checkError(this, mWrapper.kitchensink_scalars_echoall.invokeInt(new java.lang.Object[]{mHandle, (byte)(boolValue ? 1 : 0), uInt8Value, uInt16Value, uInt32Value, uInt64Value, int8Value, int16Value, int32Value, int64Value, singleValue, doubleValue, bufferOutBoolValue, bufferOutUInt8Value, bufferOutUInt16Value, bufferOutUInt32Value, bufferOutUInt64Value, bufferOutInt8Value, bufferOutInt16Value, bufferOutInt32Value, bufferOutInt64Value, bufferOutSingleValue, bufferOutDoubleValue}));
 		EchoAllResult returnTuple = new EchoAllResult();
 		returnTuple.OutBoolValue = bufferOutBoolValue.getByte(0) != 0;
 		returnTuple.OutUInt8Value = bufferOutUInt8Value.getByte(0);
@@ -165,7 +165,7 @@ public class Scalars extends Base {
 	 */
 	public boolean negateBool(boolean value) throws KitchenSinkException {
 		Pointer bufferNegated = new Memory(1);
-		mWrapper.checkError(this, mWrapper.kitchensink_scalars_negatebool.invokeInt(new java.lang.Object[]{mHandle, value, bufferNegated}));
+		mWrapper.checkError(this, mWrapper.kitchensink_scalars_negatebool.invokeInt(new java.lang.Object[]{mHandle, (byte)(value ? 1 : 0), bufferNegated}));
 		return bufferNegated.getByte(0) != 0;
 	}
 
@@ -289,7 +289,7 @@ public class Scalars extends Base {
 	 * @throws KitchenSinkException
 	 */
 	public void throwError(boolean fail) throws KitchenSinkException {
-		mWrapper.checkError(this, mWrapper.kitchensink_scalars_throwerror.invokeInt(new java.lang.Object[]{mHandle, fail}));
+		mWrapper.checkError(this, mWrapper.kitchensink_scalars_throwerror.invokeInt(new java.lang.Object[]{mHandle, (byte)(fail ? 1 : 0)}));
 	}
 
 	/**

@@ -59,3 +59,22 @@ func TestJavaMemoryAccess(t *testing.T) {
 		}
 	}
 }
+
+// JNA passes a Boolean as -1, which is not a valid value of a C bool
+func TestJavaBoolArgument(t *testing.T) {
+	method := ComponentDefinitionMethod{MethodName: "Create", Params: []ComponentDefinitionParam{
+		{ParamName: "Really", ParamType: "bool", ParamPass: "in"},
+		{ParamName: "Name", ParamType: "string", ParamPass: "return"},
+	}}
+	var buffer bytes.Buffer
+	if err := writeJavaClassMethodImplementation(method, LanguageWriter{Writer: &buffer, IndentString: "  "}, "Lib", "Item", "  ", false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	generated := buffer.String()
+	if calls := strings.Count(generated, "(byte)(really ? 1 : 0)"); calls != 2 {
+		t.Errorf("expected 2 calls with a byte, got %d in:\n%s", calls, generated)
+	}
+	if strings.Contains(generated, ", really,") {
+		t.Errorf("a Boolean is passed in:\n%s", generated)
+	}
+}
