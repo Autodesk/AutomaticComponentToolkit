@@ -35,6 +35,7 @@ type
       procedure RegisterErrorMessage(const AErrorMessage: String);
       procedure IncRefCount();
       function DecRefCount(): Boolean;
+      function ClassTypeId(): QWord;
   end;
 
 implementation
@@ -81,8 +82,14 @@ begin
   if (FReferenceCount = 0) then begin
     result := true;
     self.Destroy();
-  end;
-   result := false;
+  end
+  else
+    result := false;
+end;
+
+function TOptClassBase.ClassTypeId(): QWord;
+begin
+  result := QWord($6F9FB3357292E61C); // First 64 bits of SHA1 of a string: "OptClass::Base"
 end;
 
 end.

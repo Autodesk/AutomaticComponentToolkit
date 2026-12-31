@@ -93,8 +93,11 @@ var
   AIndex: Integer;
 begin
   AIndex := TOptClassWrapper.FIdentifiers.IndexOf(AIdentifier);
-  if (AIndex >= 0) then
-    result := TOptClassWrapper.FObjects.Items[AIndex]
+  if (AIndex >= 0) then begin
+    // The caller owns the returned instance as well and releases it
+    TOptClassWrapper.FObjects.Items[AIndex].IncRefCount();
+    result := TOptClassWrapper.FObjects.Items[AIndex];
+  end
   else
     result := nil;
 end;
@@ -104,8 +107,11 @@ var
   AIndex: Integer;
 begin
   AIndex := TOptClassWrapper.FIdentifiers.IndexOf(AIdentifier);
-  if (AIndex >= 0) then
-    AInstance := TOptClassWrapper.FObjects.Items[AIndex]
+  if (AIndex >= 0) then begin
+    // The caller owns the returned instance as well and releases it
+    TOptClassWrapper.FObjects.Items[AIndex].IncRefCount();
+    AInstance := TOptClassWrapper.FObjects.Items[AIndex];
+  end
   else
     AInstance := nil;
 end;
@@ -118,6 +124,6 @@ end;
 initialization
 TOptClassWrapper.FObjects := TFPGList<TOptClassBase>.Create();
 TOptClassWrapper.FIdentifiers := TFPGList<String>.Create();
-finalization;
+finalization
   TOptClassWrapper.ClearObjects();
 end.

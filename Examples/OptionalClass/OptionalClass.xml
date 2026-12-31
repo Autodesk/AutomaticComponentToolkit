@@ -31,12 +31,15 @@
 	</errors>
 	
 	<class name="Base">
+		<method name="ClassTypeId" description="Get Class Type Id">
+			<param name="ClassTypeId" type="uint64" pass="return" description="Class type as a 64 bits integer" />
+		</method>
 	</class>
 	
 	<global baseclassname="Base"
 		releasemethod="ReleaseInstance" acquiremethod="AcquireInstance"
 		versionmethod="GetVersion" errormethod="GetLastError"
-		journalmethod="SetJournal" >
+		journalmethod="SetJournal" classtypeidmethod="ClassTypeId">
 		<method name="AcquireInstance" description="Acquire shared ownership of an Instance">
 			<param name="Instance" type="class" class="Base" pass="in" description="Instance Handle" />
 		</method>

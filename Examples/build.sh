@@ -12,7 +12,7 @@ echo "Build and test examples"
 ./UnitTest/build.sh
 ./Primes/build.sh
 ./KitchenSink/build.sh
-#./OptionalClass/build.sh
-#./ThreadSafety/build.sh
+./OptionalClass/build.sh
+./ThreadSafety/build.sh
 
 echo "Examples: build and test are done and successful"

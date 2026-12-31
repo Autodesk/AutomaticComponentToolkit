@@ -20,8 +20,11 @@ import OptClass
 
 
 def main():
-	libpath = '' # TODO add the location of the shared library binary here
-	wrapper = OptClass.Wrapper(libraryName = os.path.join(libpath, "projectoptclass"))
+	if len(sys.argv) != 2:
+		print("Usage: OptClass_Example.py path/to/optclass-library")
+		return 1
+	# The binding adds the extension of the library
+	wrapper = OptClass.Wrapper(libraryName = os.path.splitext(sys.argv[1])[0])
 	
 	major, minor, micro = wrapper.GetVersion()
 	print("OptClass version: {:d}.{:d}.{:d}".format(major, minor, micro), end="")
@@ -43,13 +46,15 @@ def main():
 		return 1
 
 	if wrapper.UseInstanceMaybe(baseB):
-		print("Error: Expected to use Instance \"DoesNotExist\".")
+		print("Error: Did not expect to use Instance \"DoesNotExist\".")
 		return 1
 
 	print("Passed.")
+	return 0
 
 if __name__ == "__main__":
 	try:
-		main()
+		sys.exit(main())
 	except OptClass.EOptClassException as e:
 		print(e)
+		sys.exit(1)

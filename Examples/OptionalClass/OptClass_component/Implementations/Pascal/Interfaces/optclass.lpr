@@ -26,6 +26,7 @@ uses
   sysutils;
 
 exports
+  optclass_base_classtypeid,
   optclass_acquireinstance,
   optclass_releaseinstance,
   optclass_getversion,

@@ -16,12 +16,15 @@ Interface version: 1.0.0
 #include "optclass_dynamic.hpp"
 
 
-int main()
+int main(int argc, char ** argv)
 {
 	try
 	{
-		std::string libpath = (""); // TODO: put the location of the OptClass-library file here.
-		auto wrapper = OptClass::CWrapper::loadLibrary(libpath + "/optclass.dll"); // TODO: add correct suffix of the library
+		if (argc != 2) {
+			std::cout << "Usage: " << argv[0] << " path/to/optclass-library" << std::endl;
+			return 1;
+		}
+		auto wrapper = OptClass::CWrapper::loadLibrary(argv[1]);
 		OptClass_uint32 nMajor, nMinor, nMicro;
 		wrapper->GetVersion(nMajor, nMinor, nMicro);
 		std::cout << "OptClass.Version = " << nMajor << "." << nMinor << "." << nMicro;

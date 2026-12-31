@@ -59,3 +59,7 @@ bool CBase::DecRefCount()
 	return false;
 }
 
+OptClass_uint64 CBase::ClassTypeId()
+{
+	return 0x6F9FB3357292E61CUL; // First 64 bits of SHA1 of a string: "OptClass::Base"
+}
