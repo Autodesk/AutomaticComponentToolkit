@@ -26,6 +26,8 @@ The exact schema of the IDL and explanation of each element is described in [Doc
 
 Notes on the WebAssembly bindings are in [Documentation/WASM.md](Documentation/WASM.md).
 
+Notes on the Node.js bindings are in [Documentation/NodeJS.md](Documentation/NodeJS.md).
+
 ### Thin C89-API
 A thin C89-API is a C header file that declares all functions, structs, enums and constants exported by your software component. The C89-API unambiguously defines the binary interface (ABI) of the component.
 
@@ -56,7 +58,7 @@ Alternatively to 1) build ACT from source ([master](../../tree/master) for a rel
 <br/>`Build\build.bat` on Windows or <br/>`Build\build.sh` on Unix
 
 ## Language Support
-ACT supports generation of bindings or implementation stubs for C++, C, Pascal, Golang, NodeJS and Python3. However, not all features of the IDL are yet supported by the individual binding or implementation language:
+ACT supports generation of bindings or implementation stubs for C++, C, Pascal, Golang, NodeJS, Python3, C#, Java and WebAssembly. However, not all features of the IDL are yet supported by the individual binding or implementation language:
   
 #### Feature Matrix: Bindings
 | Binding         |         Status                                             | Operating Systems |   class   |  scalar type  |     struct    |  enumeration  |     string    | basicarray | structarray | Callbacks | Error Message Propagation | Injection | API Documentation |
@@ -66,13 +68,15 @@ ACT supports generation of bindings or implementation stubs for C++, C, Pascal, 
 | C               | ![](Documentation/images/Tick.png) mature                  | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | - | - |
 | C Dynamic       | ![](Documentation/images/Tick.png) mature                  | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | - | - |
 | Pascal          | ![](Documentation/images/Tick.png) mature                  | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | + |
-| Python3         | ![](Documentation/images/Tick.png) complete (but not very pythonic) | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | - |
-| Golang         | ![](Documentation/images/Tick.png) mature                  | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | - |
-| NodeJS          | ![](Documentation/images/O.png) partial support            | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |     ?    |      ?      |     -     |         +        | - | - |
+| Python3         | ![](Documentation/images/Tick.png) complete (but not very pythonic) | Win, Linux, MacOS | in,out,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | - |
+| Golang         | ![](Documentation/images/Tick.png) mature                  | Win, Linux, MacOS | in,out,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | + | - |
+| NodeJS          | ![](Documentation/images/Tick.png) nearly complete, see [notes](Documentation/NodeJS.md) | Win, Linux, MacOS | in,out,return | in,out,return | in,out,return | in,out,return | in,out,return |  in,out  |    in,out   |     in    |         +        | + | - |
 | WebAssembly (Emscripten) | ![](Documentation/images/O.png) partial support | Browser, Node.js | in,out,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |    in     |         +        | - | - |
-| C#              | ![](Documentation/images/O.png) experimental               | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |      -     |      -      |     -     |         +        | - | - |
-| Java            | ![](Documentation/images/Tick.png) experimental            | Win, Linux, MacOS | in,return | in,out,return | in,out,return | in,out,return | in,out,return |    in,out  |    in,out   |    in     |         +        | + | - |
+| C#              | ![](Documentation/images/O.png) experimental               | Win, Linux, MacOS | in,out,return | in,out,return | in,out,return | in,out,return | in,out,return |   in,out   |    in,out   |     in    |         +        | + | - |
+| Java            | ![](Documentation/images/Tick.png) experimental            | Win, Linux, MacOS | in,out,return | in,out,return | in,out,return | in,out,return | in,out,return |    in,out  |    in,out   |    in     |         +        | + | - |
 | PHP             | ![](Documentation/images/X.png) not implemented            | Win, Linux, MacOS | -         | -             |       -       |       -       |      -        |       -    |      -      |     -     |         -        | - | - |
+
+No binding supports `enumarray` parameters. [Examples/KitchenSink](Examples/KitchenSink) tests the Python3, Golang, NodeJS, WebAssembly, C# and Java bindings with every other type of the IDL.
 
 #### Feature Matrix: Implementation Stubs
 | Implementation |         Status                                        | Operating Systems |   class   |  scalar type  |     struct    |  enumeration  |     string    | basicarray | structarray | Callbacks | Journaling | Error Message Propagation | Injection |
