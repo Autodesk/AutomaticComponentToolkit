@@ -43,7 +43,7 @@ go build -o ../act.arm.darwin $Sources
 echo "Build act.arm.linux32"
 export GOOS="linux"
 export GOARM="5"
-export GOARCH="386"
+export GOARCH="arm"
 go build -o ../act.arm.linux32 $Sources
 
 echo "Build act.arm.linux64"
