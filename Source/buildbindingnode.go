@@ -154,12 +154,7 @@ func writeNodeReadBasicArrayElement(elementType string, spacing string, target s
 		code = fmt.Sprintf("%sif (!%s->IsNumber()) throw std::runtime_error(\"Expected number in basicarray element\");\n", spacing, valueName)
 		code += fmt.Sprintf("%s%s = (unsigned int) %s->Uint32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, target, valueName)
 	case "uint64":
-		code = fmt.Sprintf("%sif (%s->IsString()) {\n", spacing, valueName)
-		code += fmt.Sprintf("%sv8::String::Utf8Value utf8(isolate, %s);\n", spacing, valueName)
-		code += fmt.Sprintf("%s%s = (uint64_t) std::stoull(*utf8);\n", spacing, target)
-		code += fmt.Sprintf("%s} else if (%s->IsNumber()) {\n", spacing, valueName)
-		code += fmt.Sprintf("%s%s = (uint64_t) %s->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, target, valueName)
-		code += fmt.Sprintf("%s} else throw std::runtime_error(\"Expected string or number in uint64 basicarray element\");\n", spacing)
+		code = fmt.Sprintf("%s%s = ReadUInt64(isolate, %s, \"basicarray element\");\n", spacing, target, valueName)
 	case "int8":
 		code = fmt.Sprintf("%sif (!%s->IsNumber()) throw std::runtime_error(\"Expected number in basicarray element\");\n", spacing, valueName)
 		code += fmt.Sprintf("%s%s = (char) %s->Int32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, target, valueName)
@@ -170,12 +165,7 @@ func writeNodeReadBasicArrayElement(elementType string, spacing string, target s
 		code = fmt.Sprintf("%sif (!%s->IsNumber()) throw std::runtime_error(\"Expected number in basicarray element\");\n", spacing, valueName)
 		code += fmt.Sprintf("%s%s = (int) %s->Int32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, target, valueName)
 	case "int64":
-		code = fmt.Sprintf("%sif (%s->IsString()) {\n", spacing, valueName)
-		code += fmt.Sprintf("%sv8::String::Utf8Value utf8(isolate, %s);\n", spacing, valueName)
-		code += fmt.Sprintf("%s%s = (int64_t) std::stoll(*utf8);\n", spacing, target)
-		code += fmt.Sprintf("%s} else if (%s->IsNumber()) {\n", spacing, valueName)
-		code += fmt.Sprintf("%s%s = (int64_t) %s->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, target, valueName)
-		code += fmt.Sprintf("%s} else throw std::runtime_error(\"Expected string or number in int64 basicarray element\");\n", spacing)
+		code = fmt.Sprintf("%s%s = ReadInt64(isolate, %s, \"basicarray element\");\n", spacing, target, valueName)
 	case "bool":
 		code = fmt.Sprintf("%sif (!%s->IsBoolean()) throw std::runtime_error(\"Expected boolean in basicarray element\");\n", spacing, valueName)
 		code += fmt.Sprintf("%s%s = %s->BooleanValue(isolate);\n", spacing, target, valueName)
@@ -186,20 +176,16 @@ func writeNodeReadBasicArrayElement(elementType string, spacing string, target s
 		code = fmt.Sprintf("%sif (!%s->IsNumber()) throw std::runtime_error(\"Expected number in basicarray element\");\n", spacing, valueName)
 		code += fmt.Sprintf("%s%s = (double) %s->NumberValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, target, valueName)
 	case "pointer":
-		code = fmt.Sprintf("%sif (%s->IsString()) {\n", spacing, valueName)
-		code += fmt.Sprintf("%sv8::String::Utf8Value utf8(isolate, %s);\n", spacing, valueName)
-		code += fmt.Sprintf("%s%s = (void *) (uintptr_t) std::stoull(*utf8);\n", spacing, target)
-		code += fmt.Sprintf("%s} else if (%s->IsNumber()) {\n", spacing, valueName)
-		code += fmt.Sprintf("%s%s = (void *) (uintptr_t) %s->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, target, valueName)
-		code += fmt.Sprintf("%s} else throw std::runtime_error(\"Expected string or number in pointer basicarray element\");\n", spacing)
+		code = fmt.Sprintf("%s%s = (void *) (uintptr_t) ReadUInt64(isolate, %s, \"basicarray element\");\n", spacing, target, valueName)
 	default:
 		return "", fmt.Errorf("unsupported basicarray element type \"%s\"", elementType)
 	}
 	return code, nil
 }
 
-func writeNodeBasicArrayElementToV8(elementType string, spacing string, targetArray string, indexVar string, source string) (string, error) {
-	var valueExpr string
+// getNodeScalarToV8Expression returns the C++ expression that converts a C value to a JavaScript value.
+func getNodeScalarToV8Expression(elementType string, source string) (string, error) {
+	valueExpr := ""
 	switch elementType {
 	case "uint8", "uint16", "uint32":
 		valueExpr = fmt.Sprintf("Integer::NewFromUnsigned(isolate, (unsigned int) %s)", source)
@@ -218,10 +204,35 @@ func writeNodeBasicArrayElementToV8(elementType string, spacing string, targetAr
 	default:
 		return "", fmt.Errorf("unsupported basicarray element type \"%s\"", elementType)
 	}
-	return fmt.Sprintf("%s%s->Set(isolate->GetCurrentContext(), %s, %s);\n", spacing, targetArray, indexVar, valueExpr), nil
+	return valueExpr, nil
 }
 
-func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw LanguageWriter, NameSpace string, ClassName string, isGlobal bool) error {
+func writeNodeBasicArrayElementToV8(elementType string, spacing string, targetArray string, indexVar string, source string) (string, error) {
+	valueExpr, err := getNodeScalarToV8Expression(elementType, source)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s%s->Set(isolate->GetCurrentContext(), %s, %s).Check();\n", spacing, targetArray, indexVar, valueExpr), nil
+}
+
+func writeNodeMethodImplementation(component ComponentDefinition, method ComponentDefinitionMethod, implw LanguageWriter, NameSpace string, ClassName string, isGlobal bool) error {
+
+	if isGlobal && isNodeInjectionMethod(component, method) {
+		return writeNodeInjectionMethod(component, method, implw, NameSpace)
+	}
+	if nodeMethodUsesImportedStruct(method) {
+		implw.Writeln("")
+		implw.Writeln("void C%s%s::%s(const FunctionCallbackInfo<v8::Value>& args) ", NameSpace, ClassName, method.MethodName)
+		implw.Writeln("{")
+		implw.Writeln("    RaiseError(args.GetIsolate(), \"%s is not supported by the Node.js binding, because it uses a struct of an imported component.\");", method.MethodName)
+		implw.Writeln("}")
+		return nil
+	}
+
+	hidesUserData := nodeMethodHidesUserData(component, method)
+	callbackcode := ""
+	// JavaScript passes the arguments by their position in the IDL. The user data of callbacks is not one of them.
+	argIndex := -1
 
 	returndeclaration := ""
 	inputdeclaration := ""
@@ -254,85 +265,83 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 		callParameter := ""
 
 		param := method.Params[k]
+		isHiddenUserData := hidesUserData && wasmIsUserDataParam(param)
+		if !isHiddenUserData {
+			argIndex++
+		}
 		switch param.ParamPass {
 		case "in":
 
 			inputcheckfunction := ""
 
+			if isHiddenUserData {
+				callParameter = "callbacks.GetUserData()"
+				initCallParameter = callParameter
+				break
+			}
+
 			switch param.ParamType {
 			case "uint8":
 				inputcheckfunction = "IsUint32"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sunsigned char n%s = (unsigned char) args[%d]->Uint32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sunsigned char n%s = (unsigned char) args[%d]->Uint32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
 				callParameter = "n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "uint16":
 				inputcheckfunction = "IsUint32"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sunsigned short n%s = (unsigned short) args[%d]->Uint32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sunsigned short n%s = (unsigned short) args[%d]->Uint32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
 				callParameter = "n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "uint32":
 				inputcheckfunction = "IsUint32"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sunsigned int n%s = (unsigned int) args[%d]->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sunsigned int n%s = (unsigned int) args[%d]->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
 				callParameter = "n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "uint64":
-				inputcheckfunction = "IsString"
-
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sv8::String::Utf8Value sutf8%s(isolate, args[%d]);\n", spacing, param.ParamName, k)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sstd::string s%s = *sutf8%s;\n", spacing, param.ParamName, param.ParamName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%suint64_t n%s = stoull(s%s);\n", spacing, param.ParamName, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%suint64_t n%s = ReadUInt64(isolate, args[%d], \"parameter %d (%s)\");\n", spacing, param.ParamName, argIndex, argIndex, param.ParamName)
 				callParameter = "n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "pointer":
-				inputcheckfunction = "IsString"
-
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sv8::String::Utf8Value sutf8%s(isolate, args[%d]);\n", spacing, param.ParamName, k)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sstd::string s%s = *sutf8%s;\n", spacing, param.ParamName, param.ParamName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%suint64_t n%s = stoull(s%s);\n", spacing, param.ParamName, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%suint64_t n%s = ReadUInt64(isolate, args[%d], \"parameter %d (%s)\");\n", spacing, param.ParamName, argIndex, argIndex, param.ParamName)
 				callParameter = "(void*) (uintptr_t) n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "int8":
 				inputcheckfunction = "IsInt32"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%s char n%s = (char) args[%d]->Int32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%s char n%s = (char) args[%d]->Int32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
 				callParameter = "n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "int16":
 				inputcheckfunction = "IsInt32"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%s short n%s = (short) args[%d]->Int32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%s short n%s = (short) args[%d]->Int32Value(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
 				callParameter = "n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "int32":
 				inputcheckfunction = "IsInt32"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%s int n%s = (int) args[%d]->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%s int n%s = (int) args[%d]->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
 				callParameter = "n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "int64":
-				inputcheckfunction = "IsString"
-
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sv8::String::Utf8Value sutf8%s(isolate, args[%d]);\n", spacing, param.ParamName, k)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sstd::string s%s = *sutf8%s;\n", spacing, param.ParamName, param.ParamName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sint64_t n%s = stoll(s%s);\n", spacing, param.ParamName, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sint64_t n%s = ReadInt64(isolate, args[%d], \"parameter %d (%s)\");\n", spacing, param.ParamName, argIndex, argIndex, param.ParamName)
 				callParameter = "n" + param.ParamName
 				initCallParameter = callParameter
 
 			case "string":
 				inputcheckfunction = "IsString"
 
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sv8::String::Utf8Value sutf8%s(isolate, args[%d]);\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sv8::String::Utf8Value sutf8%s(isolate, args[%d]);\n", spacing, param.ParamName, argIndex)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%sstd::string s%s = *sutf8%s;\n", spacing, param.ParamName, param.ParamName)
 				callParameter = "s" + param.ParamName + ".c_str()"
 				initCallParameter = callParameter
 
 			case "basicarray":
-				inputcheckfunction = "IsArray"
+				inputcheckfunction = ""
 				elemCType, err := getNodeBasicArrayElementCType(param.ParamClass, NameSpace)
 				if err != nil {
 					return err
@@ -342,13 +351,13 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 				elemName := "elem" + param.ParamName
 				countName := "n" + param.ParamName + "Count"
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%sLocal<Context> context%s = isolate->GetCurrentContext();\n", spacing, param.ParamName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sLocal<Array> arr%s = Local<Array>::Cast(args[%d]);\n", spacing, param.ParamName, k)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%suint64_t %s = arr%s->Length();\n", spacing, countName, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sLocal<Object> arr%s = ReadArray(args[%d], \"parameter %d (%s)\");\n", spacing, param.ParamName, argIndex, argIndex, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%suint64_t %s = GetArrayLength(arr%s);\n", spacing, countName, param.ParamName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%sstd::vector<%s> %s((size_t)%s);\n", spacing, elemCType, bufName, countName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%sfor (uint32_t %s = 0; %s < (uint32_t)%s; %s++) {\n", spacing, idxName, idxName, countName, idxName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%s  Local<v8::Value> %s;\n", spacing, elemName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%s  if (!arr%s->Get(context%s, %s).ToLocal(&%s))\n", spacing, param.ParamName, param.ParamName, idxName, elemName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%s    throw std::runtime_error(\"Could not read element of array parameter %d (%s)\");\n", spacing, k, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%s    throw std::runtime_error(\"Could not read element of array parameter %d (%s)\");\n", spacing, argIndex, param.ParamName)
 				readElem, err := writeNodeReadBasicArrayElement(param.ParamClass, spacing+"  ", fmt.Sprintf("%s[%s]", bufName, idxName), elemName)
 				if err != nil {
 					return err
@@ -359,69 +368,77 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 				initCallParameter = callParameter
 
 			case "structarray":
-				inputcheckfunction = "IsArray"
+				inputcheckfunction = ""
 				bufName := "buffer" + param.ParamName
 				idxName := "idx" + param.ParamName
 				elemName := "elem" + param.ParamName
 				countName := "n" + param.ParamName + "Count"
 				structCType := fmt.Sprintf("s%s%s", NameSpace, param.ParamClass)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%sLocal<Context> context%s = isolate->GetCurrentContext();\n", spacing, param.ParamName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sLocal<Array> arr%s = Local<Array>::Cast(args[%d]);\n", spacing, param.ParamName, k)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%suint64_t %s = arr%s->Length();\n", spacing, countName, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sLocal<Object> arr%s = ReadArray(args[%d], \"parameter %d (%s)\");\n", spacing, param.ParamName, argIndex, argIndex, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%suint64_t %s = GetArrayLength(arr%s);\n", spacing, countName, param.ParamName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%sstd::vector<%s> %s((size_t)%s);\n", spacing, structCType, bufName, countName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%sfor (uint32_t %s = 0; %s < (uint32_t)%s; %s++) {\n", spacing, idxName, idxName, countName, idxName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%s  Local<v8::Value> %s;\n", spacing, elemName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%s  if (!arr%s->Get(context%s, %s).ToLocal(&%s))\n", spacing, param.ParamName, param.ParamName, idxName, elemName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%s    throw std::runtime_error(\"Could not read element of array parameter %d (%s)\");\n", spacing, k, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%s    throw std::runtime_error(\"Could not read element of array parameter %d (%s)\");\n", spacing, argIndex, param.ParamName)
 				inputdeclaration = inputdeclaration + fmt.Sprintf("%s  %s[%s] = convertObjectTo%s%s(isolate, %s);\n", spacing, bufName, idxName, NameSpace, param.ParamClass, elemName)
 				inputdeclaration = inputdeclaration + spacing + "}\n"
 				callParameter = fmt.Sprintf("%s, %s.empty() ? nullptr : &%s[0]", countName, bufName, bufName)
 				initCallParameter = callParameter
 
 			case "functiontype":
-				callParameter = "nullptr"
+				functionType, found := wasmFindFunctionType(component, param.ParamClass)
+				if !found || !isNodeFunctionTypeSupported(functionType) || nodeSharesUserData(component, method, param) {
+					callbackcode = callbackcode + fmt.Sprintf("%sif (!args[%d]->IsNullOrUndefined())\n", spacing, argIndex)
+					callbackcode = callbackcode + fmt.Sprintf("%s    throw std::runtime_error(\"The callback parameter %d (%s) is not supported by the Node.js binding\");\n", spacing, argIndex, param.ParamName)
+					callParameter = "nullptr"
+				} else {
+					callbackcode = callbackcode + fmt.Sprintf("%s%s%s p%s = callbacks.Add(\"%s\", args[%d], %t) ? NodeCallback_%s : nullptr;\n", spacing,
+						NameSpace, param.ParamClass, param.ParamName, param.ParamClass, argIndex, hidesUserData && wasmFunctionTypeHasUserData(functionType), param.ParamClass)
+					callParameter = "p" + param.ParamName
+				}
 				initCallParameter = callParameter
 
 			case "bool":
 				inputcheckfunction = "IsBoolean"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sbool b%s = args[%d]->BooleanValue(isolate);\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sbool b%s = args[%d]->BooleanValue(isolate);\n", spacing, param.ParamName, argIndex)
 				callParameter = "b" + param.ParamName
 				initCallParameter = callParameter
 
 			case "single":
 				inputcheckfunction = "IsNumber"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sfloat f%s = (float) args[%d]->NumberValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sfloat f%s = (float) args[%d]->NumberValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
 				callParameter = "f" + param.ParamName
 				initCallParameter = callParameter
 
 			case "double":
 				inputcheckfunction = "IsNumber"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sdouble d%s = (double) args[%d]->NumberValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sdouble d%s = (double) args[%d]->NumberValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
 				callParameter = "d" + param.ParamName
 				initCallParameter = callParameter
 
 			case "enum":
 				inputcheckfunction = "IsUint32"
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sunsigned int e%s = (unsigned int) args[%d]->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, k)
-				callParameter = fmt.Sprintf("(e%s%s) e%s", NameSpace, param.ParamClass, param.ParamName)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%sunsigned int e%s = (unsigned int) args[%d]->IntegerValue(isolate->GetCurrentContext()).ToChecked();\n", spacing, param.ParamName, argIndex)
+				callParameter = fmt.Sprintf("(%s) e%s", getNodeEnumCType(param.ParamClass, NameSpace), param.ParamName)
 				initCallParameter = callParameter
 
 			case "struct":
 				inputcheckfunction = "IsObject"
 
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%ss%s%s s%s = convertObjectTo%s%s(isolate, args[%d]);\n", spacing, NameSpace, param.ParamClass, param.ParamName, NameSpace, param.ParamClass, k)
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%ss%s%s s%s = convertObjectTo%s%s(isolate, args[%d]);\n", spacing, NameSpace, param.ParamClass, param.ParamName, NameSpace, param.ParamClass, argIndex)
 
 				callParameter = fmt.Sprintf("&s%s", param.ParamName)
 				initCallParameter = callParameter
 
 			case "class", "optionalclass":
-				inputcheckfunction = "IsObject"
-
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sLocal<Object> obj%s = args[%d]->ToObject(isolate->GetCurrentContext()).ToLocalChecked();\n", spacing, param.ParamName, k)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sC%s%s * instance%s = ObjectWrap::Unwrap<C%s%s>(obj%s);\n", spacing, NameSpace, param.ParamClass, param.ParamName, NameSpace, param.ParamClass, param.ParamName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%sif (instance%s == nullptr)\n", spacing, param.ParamName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%s    throw std::runtime_error(\"Invalid Object parameter %d (%s)\");\n", spacing, k, param.ParamName)
-				inputdeclaration = inputdeclaration + fmt.Sprintf("%s%sHandle h%s = instance%s->getHandle( obj%s );\n", spacing, NameSpace, param.ParamName, param.ParamName, param.ParamName)
+				subNameSpace, _, err := decomposeParamClassName(param.ParamClass)
+				if err != nil {
+					return err
+				}
+				inputdeclaration = inputdeclaration + fmt.Sprintf("%s%sHandle h%s = ReadInstance(isolate, args[%d], %t, %t, \"parameter %d (%s)\");\n", spacing, NameSpace, param.ParamName,
+					argIndex, param.ParamType == "optionalclass", subNameSpace != "", argIndex, param.ParamName)
 
 				callParameter = "h" + param.ParamName
 				initCallParameter = callParameter
@@ -432,8 +449,8 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 			}
 
 			if inputcheckfunction != "" {
-				inputcheck = inputcheck + fmt.Sprintf("%sif (!args[%d]->%s()) {\n", spacing, k, inputcheckfunction)
-				inputcheck = inputcheck + fmt.Sprintf("%s    throw std::runtime_error(\"Expected %s parameter %d (%s)\");\n", spacing, param.ParamType, k, param.ParamName)
+				inputcheck = inputcheck + fmt.Sprintf("%sif (!args[%d]->%s()) {\n", spacing, argIndex, inputcheckfunction)
+				inputcheck = inputcheck + fmt.Sprintf("%s    throw std::runtime_error(\"Expected %s parameter %d (%s)\");\n", spacing, param.ParamType, argIndex, param.ParamName)
 				inputcheck = inputcheck + fmt.Sprintf("%s}\n", spacing)
 			}
 
@@ -555,7 +572,7 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 				returncode = returncode + fmt.Sprintf("%s%sNumber::New(isolate, dReturn%s));\n", spacing, argsvalue, param.ParamName)
 
 			case "enum":
-				returndeclaration = returndeclaration + fmt.Sprintf("%se%s%s eReturn%s;\n", spacing, NameSpace, param.ParamClass, param.ParamName)
+				returndeclaration = returndeclaration + fmt.Sprintf("%s%s eReturn%s = (%s) 0;\n", spacing, getNodeEnumCType(param.ParamClass, NameSpace), param.ParamName, getNodeEnumCType(param.ParamClass, NameSpace))
 				callParameter = "&eReturn" + param.ParamName
 				initCallParameter = callParameter
 
@@ -618,8 +635,11 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 				callParameter = "&hReturn" + param.ParamName
 				initCallParameter = callParameter
 
-				returncode = returncode + fmt.Sprintf("%sLocal<Object> instanceObj%s = C%s%s::NewInstance(args.Holder(), hReturn%s);\n", spacing, param.ParamName, NameSpace, param.ParamClass, param.ParamName)
-				returncode = returncode + fmt.Sprintf("%s%sinstanceObj%s);\n", spacing, argsvalue, param.ParamName)
+				if param.ParamType == "class" {
+					returncode = returncode + fmt.Sprintf("%sif (hReturn%s == nullptr)\n", spacing, param.ParamName)
+					returncode = returncode + fmt.Sprintf("%s    throw std::runtime_error(\"%s did not return an object (%s)\");\n", spacing, method.MethodName, param.ParamName)
+				}
+				returncode = returncode + fmt.Sprintf("%s%s%s);\n", spacing, argsvalue, getNodeInstanceExpression(param.ParamClass, NameSpace, "hReturn"+param.ParamName, "wrapperTable"))
 
 			default:
 				return fmt.Errorf("invalid method parameter type \"%s\" for %s.%s(%s)", param.ParamType, ClassName, method.MethodName, param.ParamName)
@@ -674,6 +694,15 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 		implw.Writeln("%s%sHandle instanceHandle = C%sBaseClass::getHandle(args.Holder());", spacing, NameSpace, NameSpace)
 	}
 
+	if callbackcode != "" {
+		instanceHandle := "instanceHandle"
+		if isGlobal {
+			instanceHandle = "nullptr"
+		}
+		implw.Writeln("%sNodeCallbackRegistration callbacks(isolate, wrapperTable, %s);", spacing, instanceHandle)
+		fmt.Fprint(implw.Writer, callbackcode)
+	}
+
 	if requiresInitCall {
 
 		if isGlobal {
@@ -686,6 +715,9 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 			implw.Writeln("%s%sResult initErrorCode = wrapperTable->m_%s_%s(instanceHandle%s);", spacing, NameSpace, ClassName, method.MethodName, initCallParameters)
 		}
 
+		if len(component.Functions) > 0 {
+			implw.Writeln("%sCheckCallbackException(isolate);", spacing)
+		}
 		if isGlobal {
 			implw.Writeln("%sCheckError(isolate, wrapperTable, nullptr, initErrorCode);", spacing)
 		} else {
@@ -705,15 +737,25 @@ func writeNodeMethodImplementation(method ComponentDefinitionMethod, implw Langu
 		implw.Writeln("%s%sResult errorCode = wrapperTable->m_%s_%s(instanceHandle%s);", spacing, NameSpace, ClassName, method.MethodName, callParameters)
 	}
 
+	if len(component.Functions) > 0 {
+		implw.Writeln("%sCheckCallbackException(isolate);", spacing)
+	}
 	if isGlobal {
 		implw.Writeln("%sCheckError(isolate, wrapperTable, nullptr, errorCode);", spacing)
 	} else {
 		implw.Writeln("%sCheckError(isolate, wrapperTable, instanceHandle, errorCode);", spacing)
 	}
+	if callbackcode != "" {
+		implw.Writeln("%scallbacks.Keep();", spacing)
+	}
 
 	fmt.Fprintf(implw.Writer, returncode)
 
 	implw.Writeln("")
+	if len(component.Functions) > 0 {
+		implw.Writeln("    } catch (NodeCallbackException &) {")
+		implw.Writeln("        // the exception of the callback is already on its way to the caller")
+	}
 	implw.Writeln("    } catch (std::exception & E) {")
 	implw.Writeln("        RaiseError(isolate, E.what());")
 	implw.Writeln("    }")
@@ -741,17 +783,14 @@ func writeNodeStructMemberRead(implw LanguageWriter, indent string, valueVar str
 	implw.Writeln("%s  %s%slocalNumber.ToLocalChecked()->%s(isolate->GetCurrentContext()).ToChecked();", indent, target, assignmentOperator, valueTypeCall)
 	switch memberType {
 	case "uint64":
-		implw.Writeln("%s} else if (%s->IsString()) {", indent, valueVar)
-		implw.Writeln("%s  v8::String::Utf8Value utf8(isolate, %s);", indent, valueVar)
-		implw.Writeln("%s  %s = (uint64_t) std::stoull(*utf8);", indent, target)
+		implw.Writeln("%s} else if (%s->IsString() || %s->IsBigInt()) {", indent, valueVar, valueVar)
+		implw.Writeln("%s  %s = ReadUInt64(isolate, %s, \"%s\");", indent, target, valueVar, errorSubject)
 	case "int64":
-		implw.Writeln("%s} else if (%s->IsString()) {", indent, valueVar)
-		implw.Writeln("%s  v8::String::Utf8Value utf8(isolate, %s);", indent, valueVar)
-		implw.Writeln("%s  %s = (int64_t) std::stoll(*utf8);", indent, target)
+		implw.Writeln("%s} else if (%s->IsString() || %s->IsBigInt()) {", indent, valueVar, valueVar)
+		implw.Writeln("%s  %s = ReadInt64(isolate, %s, \"%s\");", indent, target, valueVar, errorSubject)
 	case "pointer":
-		implw.Writeln("%s} else if (%s->IsString()) {", indent, valueVar)
-		implw.Writeln("%s  v8::String::Utf8Value utf8(isolate, %s);", indent, valueVar)
-		implw.Writeln("%s  %s = (void *) (uintptr_t) std::stoull(*utf8);", indent, target)
+		implw.Writeln("%s} else if (%s->IsString() || %s->IsBigInt()) {", indent, valueVar, valueVar)
+		implw.Writeln("%s  %s = (void *) (uintptr_t) ReadUInt64(isolate, %s, \"%s\");", indent, target, valueVar, errorSubject)
 	}
 	implw.Writeln("%s} else {", indent)
 	implw.Writeln("%s  throw std::runtime_error(\"%s is not a number\");", indent, errorSubject)
@@ -1048,6 +1087,11 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 	w.Writeln("  static void CheckError(v8::Isolate * isolate, s%sDynamicWrapperTable * sWrapperTable, %sHandle pInstance, %sResult errorCode);", NameSpace, NameSpace, NameSpace)
 	w.Writeln("  static void setHandle(%sHandle pHandle);", NameSpace)
 	w.Writeln("  static %sHandle getHandle(v8::Local<v8::Object> objecthandle);", NameSpace)
+	w.Writeln("  static %sHandle ReadInstance(v8::Isolate * isolate, v8::Local<v8::Value> value, bool isOptional, bool isImported, const char * pName);", NameSpace)
+	w.Writeln("  static v8::Local<v8::Value> NewDerivedInstance(s%sDynamicWrapperTable * pWrapperTable, %sHandle pHandle, v8::Local<v8::Object> (*newDeclaredInstance)(s%sDynamicWrapperTable *, %sHandle));", NameSpace, NameSpace, NameSpace, NameSpace)
+	if nodeHasCallbacks(component) {
+		w.Writeln("  static void ClearCallbacks(const v8::FunctionCallbackInfo<v8::Value>& args);")
+	}
 	w.Writeln("  static s%sDynamicWrapperTable * getDynamicWrapperTable(v8::Local<v8::Object> objecthandle);", NameSpace)
 	w.Writeln("};")
 	w.Writeln("")
@@ -1080,7 +1124,7 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 		w.Writeln("  ~C%s%s();", NameSpace, class.ClassName)
 		w.Writeln("  ")
 		w.Writeln("  static void Init();")
-		w.Writeln("  static v8::Local<v8::Object> NewInstance(v8::Local<v8::Object>, %sHandle pHandle);", NameSpace)
+		w.Writeln("  static v8::Local<v8::Object> NewInstance(s%sDynamicWrapperTable * pWrapperTable, %sHandle pHandle);", NameSpace, NameSpace)
 		w.Writeln("  static v8::Persistent<v8::FunctionTemplate> functionTemplate;")
 		w.Writeln("  ")
 		w.Writeln("};")
@@ -1103,6 +1147,9 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 		method := global.Methods[j]
 		w.Writeln("  static void %s(const v8::FunctionCallbackInfo<v8::Value>& args);", method.MethodName)
 	}
+	for _, name := range getNodeWrapperHelpers(component) {
+		w.Writeln("  static void %s(const v8::FunctionCallbackInfo<v8::Value>& args);", name)
+	}
 
 	w.Writeln("")
 	w.Writeln("public:")
@@ -1119,6 +1166,13 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 	implw.Writeln("")
 	implw.Writeln("#include <node.h>")
 	implw.Writeln("#include \"%s_nodewrapper.h\"", BaseName)
+	implw.Writeln("#include <algorithm>")
+	implw.Writeln("#include <atomic>")
+	implw.Writeln("#include <cstring>")
+	implw.Writeln("#include <map>")
+	implw.Writeln("#include <set>")
+	implw.Writeln("#include <thread>")
+	implw.Writeln("#include <node_buffer.h>")
 	implw.Writeln("")
 	implw.Writeln("")
 	implw.Writeln("using namespace v8;")
@@ -1128,6 +1182,7 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 	implw.Writeln("    return String::NewFromUtf8(isolate, pValue, v8::NewStringType::kNormal).ToLocalChecked();")
 	implw.Writeln("}")
 	implw.Writeln("")
+	writeNodeReadHelpers(implw)
 	implw.Writeln("Persistent<Function> C%sWrapper::constructor;", NameSpace)
 	for i := 0; i < len(component.Classes); i++ {
 		class := component.Classes[i]
@@ -1143,6 +1198,13 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 			return err
 		}
 	}
+
+	if len(component.Functions) > 0 {
+		if err := writeNodeCallbacks(component, implw, NameSpace); err != nil {
+			return err
+		}
+	}
+	writeNodeImportedInstances(component, implw, NameSpace)
 
 	implw.Writeln("/*************************************************************************************************************************")
 	implw.Writeln(" Class C%sBaseClass Implementation", NameSpace)
@@ -1203,6 +1265,7 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 	implw.Writeln("    return (%sHandle *) externalField->Value();", NameSpace)
 	implw.Writeln("}")
 	implw.Writeln("")
+	writeNodeInstanceHelpers(component, implw, NameSpace)
 	implw.Writeln("s%sDynamicWrapperTable * C%sBaseClass::getDynamicWrapperTable(v8::Local<v8::Object> objecthandle)", NameSpace, NameSpace)
 	implw.Writeln("{")
 	implw.Writeln("    auto Field = objecthandle->GetInternalField(NODEWRAPPER_TABLEINDEX);")
@@ -1254,6 +1317,9 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 			method := class.Methods[j]
 			implw.Writeln("    NODE_SET_PROTOTYPE_METHOD(tpl, \"%s\", %s);", method.MethodName, method.MethodName)
 		}
+		if nodeHasCallbacks(component) && nodeMethodsHaveCallback(class.Methods) {
+			implw.Writeln("    NODE_SET_PROTOTYPE_METHOD(tpl, \"ClearCallbacks\", ClearCallbacks);")
+		}
 
 		implw.Writeln("    functionTemplate.Reset(isolate, tpl);")
 		implw.Writeln("    constructor.Reset(isolate, tpl->GetFunction(isolate->GetCurrentContext()).ToLocalChecked());")
@@ -1281,14 +1347,14 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 		implw.Writeln("}")
 		implw.Writeln("")
 
-		implw.Writeln("Local<Object> C%s%s::NewInstance(Local<Object> pParent, %sHandle pHandle)", NameSpace, class.ClassName, NameSpace)
+		implw.Writeln("Local<Object> C%s%s::NewInstance(s%sDynamicWrapperTable * pWrapperTable, %sHandle pHandle)", NameSpace, class.ClassName, NameSpace, NameSpace)
 		implw.Writeln("{")
 		implw.Writeln("    Isolate* isolate = Isolate::GetCurrent();")
 		implw.Writeln("    EscapableHandleScope scope(isolate);")
 		implw.Writeln("    Local<Function> cons = Local<Function>::New(isolate, constructor);")
 		implw.Writeln("    Local<Object> instance;")
 		implw.Writeln("    if (cons->NewInstance(isolate->GetCurrentContext()).ToLocal(&instance)) {")
-		implw.Writeln("      instance->SetInternalField(NODEWRAPPER_TABLEINDEX, External::New(isolate, C%sBaseClass::getDynamicWrapperTable(pParent)));", NameSpace)
+		implw.Writeln("      instance->SetInternalField(NODEWRAPPER_TABLEINDEX, External::New(isolate, pWrapperTable));")
 		implw.Writeln("      instance->SetInternalField(NODEWRAPPER_HANDLEINDEX, External::New(isolate, pHandle));")
 		implw.Writeln("    }")
 		implw.Writeln("    return scope.Escape(instance);")
@@ -1297,7 +1363,7 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 
 		for j := 0; j < len(class.Methods); j++ {
 			method := class.Methods[j]
-			err := writeNodeMethodImplementation(method, implw, NameSpace, class.ClassName, false)
+			err := writeNodeMethodImplementation(component, method, implw, NameSpace, class.ClassName, false)
 			if err != nil {
 				return err
 			}
@@ -1333,6 +1399,12 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 	for j := 0; j < len(global.Methods); j++ {
 		method := global.Methods[j]
 		implw.Writeln("    NODE_SET_PROTOTYPE_METHOD(tpl, \"%s\", %s);", method.MethodName, method.MethodName)
+	}
+	for _, name := range getNodeWrapperHelpers(component) {
+		implw.Writeln("    NODE_SET_PROTOTYPE_METHOD(tpl, \"%s\", %s);", name, name)
+	}
+	if nodeHasCallbacks(component) && nodeMethodsHaveCallback(global.Methods) {
+		implw.Writeln("    NODE_SET_PROTOTYPE_METHOD(tpl, \"ClearCallbacks\", ClearCallbacks);")
 	}
 
 	implw.Writeln("    constructor.Reset(isolate, tpl->GetFunction(isolate->GetCurrentContext()).ToLocalChecked());")
@@ -1408,11 +1480,12 @@ func buildNodeWrapperClass(component ComponentDefinition, w LanguageWriter, impl
 	for j := 0; j < len(global.Methods); j++ {
 		method := global.Methods[j]
 
-		err := writeNodeMethodImplementation(method, implw, NameSpace, "Wrapper", true)
+		err := writeNodeMethodImplementation(component, method, implw, NameSpace, "Wrapper", true)
 		if err != nil {
 			return err
 		}
 	}
+	writeNodeWrapperHelpers(component, implw, NameSpace)
 
 	implw.Writeln("")
 
@@ -1444,4 +1517,687 @@ func buildNodeBindingGyp(component ComponentDefinition, w LanguageWriter) error 
 
 	return nil
 
+}
+
+// isNodeFunctionTypeSupported returns whether a JavaScript function can implement the function type.
+func isNodeFunctionTypeSupported(functionType ComponentDefinitionFunctionType) bool {
+	for _, param := range functionType.Params {
+		switch param.ParamType {
+		case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "single", "double", "bool", "pointer", "enum", "string", "basicarray":
+		case "struct", "structarray":
+			if strings.Contains(param.ParamClass, ":") {
+				return false
+			}
+		case "class", "optionalclass":
+			if param.ParamPass != "in" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// nodeMethodHidesUserData returns whether the user data of a method carries its JavaScript functions.
+func nodeMethodHidesUserData(component ComponentDefinition, method ComponentDefinitionMethod) bool {
+	hasUserData := false
+	needsUserData := false
+	for _, param := range method.Params {
+		if param.ParamPass == "in" && wasmIsUserDataParam(param) {
+			hasUserData = true
+		}
+		if param.ParamType == "functiontype" {
+			functionType, found := wasmFindFunctionType(component, param.ParamClass)
+			needsUserData = needsUserData || (found && isNodeFunctionTypeSupported(functionType) && wasmFunctionTypeHasUserData(functionType))
+		}
+	}
+	return hasUserData && needsUserData
+}
+
+// nodeSharesUserData returns whether another callback of the method has the same type. The two could not be told apart.
+func nodeSharesUserData(component ComponentDefinition, method ComponentDefinitionMethod, callback ComponentDefinitionParam) bool {
+	count := 0
+	for _, param := range method.Params {
+		if param.ParamType == "functiontype" && param.ParamClass == callback.ParamClass {
+			count++
+		}
+	}
+	return count > 1
+}
+
+func nodeMethodsHaveCallback(methods []ComponentDefinitionMethod) bool {
+	for _, method := range methods {
+		if wasmMethodHasCallback(method) {
+			return true
+		}
+	}
+	return false
+}
+
+func nodeHasMethod(component ComponentDefinition, name string) bool {
+	for _, method := range component.Global.Methods {
+		if method.MethodName == name {
+			return true
+		}
+	}
+	for _, class := range component.Classes {
+		for _, method := range class.Methods {
+			if method.MethodName == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nodeHasCallbacks returns whether the binding has a ClearCallbacks function.
+func nodeHasCallbacks(component ComponentDefinition) bool {
+	return len(component.Functions) > 0 && !nodeHasMethod(component, "ClearCallbacks")
+}
+
+// getNodeWrapperHelpers returns the functions of the wrapper object that are not part of the IDL.
+func getNodeWrapperHelpers(component ComponentDefinition) []string {
+	names := []string{"_fromHandle"}
+	if len(component.Functions) > 0 {
+		for _, name := range []string{"ReadMemory", "WriteMemory"} {
+			if !nodeHasMethod(component, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+func isNodeInjectionMethod(component ComponentDefinition, method ComponentDefinitionMethod) bool {
+	return component.Global.InjectionMethod != "" && method.MethodName == component.Global.InjectionMethod && len(method.Params) == 2
+}
+
+func nodeMethodUsesImportedStruct(method ComponentDefinitionMethod) bool {
+	for _, param := range method.Params {
+		if (param.ParamType == "struct" || param.ParamType == "structarray") && strings.Contains(param.ParamClass, ":") {
+			return true
+		}
+	}
+	return false
+}
+
+func getNodeEnumCType(paramClass string, NameSpace string) string {
+	subNameSpace, enumName, _ := decomposeParamClassName(paramClass)
+	if subNameSpace != "" {
+		NameSpace = subNameSpace
+	}
+	return fmt.Sprintf("e%s%s", NameSpace, enumName)
+}
+
+// getNodeInstanceExpression returns the C++ expression that creates the JavaScript object of a handle.
+func getNodeInstanceExpression(paramClass string, NameSpace string, handle string, wrapperTable string) string {
+	subNameSpace, className, _ := decomposeParamClassName(paramClass)
+	if subNameSpace != "" {
+		return fmt.Sprintf("NewImportedInstance(isolate, %s, \"%s\", %s)", wrapperTable, subNameSpace, handle)
+	}
+	return fmt.Sprintf("C%sBaseClass::NewDerivedInstance(%s, %s, C%s%s::NewInstance)", NameSpace, wrapperTable, handle, NameSpace, className)
+}
+
+// writeNodeLines writes lines of C++ code with the indentation of the writer.
+func writeNodeLines(w LanguageWriter, code string) {
+	w.Writelns("", strings.Split(code, "\n"))
+}
+
+// writeNodeReadHelpers writes the functions that read JavaScript values and throw a C++ exception if the type does not match.
+func writeNodeReadHelpers(implw LanguageWriter) {
+	writeNodeLines(implw, `static inline uint64_t ReadUInt64(Isolate* isolate, Local<v8::Value> value, const char * pName)
+{
+    if (value->IsBigInt()) {
+        bool isLossless = false;
+        uint64_t nValue = value.As<BigInt>()->Uint64Value(&isLossless);
+        if (!isLossless)
+            throw std::runtime_error(std::string(pName) + " is out of range");
+        return nValue;
+    }
+    if (value->IsString()) {
+        v8::String::Utf8Value utf8(isolate, value);
+        return (uint64_t) std::stoull(*utf8);
+    }
+    if (value->IsNumber())
+        return (uint64_t) value->IntegerValue(isolate->GetCurrentContext()).ToChecked();
+    throw std::runtime_error(std::string("Expected string, number or BigInt for ") + pName);
+}
+
+static inline int64_t ReadInt64(Isolate* isolate, Local<v8::Value> value, const char * pName)
+{
+    if (value->IsBigInt()) {
+        bool isLossless = false;
+        int64_t nValue = value.As<BigInt>()->Int64Value(&isLossless);
+        if (!isLossless)
+            throw std::runtime_error(std::string(pName) + " is out of range");
+        return nValue;
+    }
+    if (value->IsString()) {
+        v8::String::Utf8Value utf8(isolate, value);
+        return (int64_t) std::stoll(*utf8);
+    }
+    if (value->IsNumber())
+        return (int64_t) value->IntegerValue(isolate->GetCurrentContext()).ToChecked();
+    throw std::runtime_error(std::string("Expected string, number or BigInt for ") + pName);
+}
+
+static inline double ReadNumber(Isolate* isolate, Local<v8::Value> value, const char * pName)
+{
+    if (!value->IsNumber())
+        throw std::runtime_error(std::string("Expected number for ") + pName);
+    return value->NumberValue(isolate->GetCurrentContext()).ToChecked();
+}
+
+// Accepts arrays and typed arrays
+static inline Local<Object> ReadArray(Local<v8::Value> value, const char * pName)
+{
+    if (!value->IsArray() && !value->IsTypedArray())
+        throw std::runtime_error(std::string("Expected array for ") + pName);
+    return value.As<Object>();
+}
+
+static inline uint64_t GetArrayLength(Local<Object> array)
+{
+    if (array->IsTypedArray())
+        return array.As<TypedArray>()->Length();
+    return array.As<Array>()->Length();
+}
+`)
+}
+
+// writeNodeImportedInstances writes the registry of the injected components.
+func writeNodeImportedInstances(component ComponentDefinition, implw LanguageWriter, NameSpace string) {
+	if len(component.ImportedComponentDefinitions) == 0 {
+		return
+	}
+	implw.Writeln("// Wrapper objects of the injected components. They are never destroyed, because the isolate can end before static objects.")
+	implw.Writeln("static std::map<std::pair<s%sDynamicWrapperTable *, std::string>, Global<Object>> & InjectedComponents = *new std::map<std::pair<s%sDynamicWrapperTable *, std::string>, Global<Object>>;", NameSpace, NameSpace)
+	implw.Writeln("")
+	implw.Writeln("static inline Local<v8::Value> NewImportedInstance(Isolate* isolate, s%sDynamicWrapperTable * pWrapperTable, const char * pNameSpace, void * pHandle)", NameSpace)
+	writeNodeLines(implw, `{
+    if (pHandle == nullptr)
+        return Null(isolate);
+    Local<Context> context = isolate->GetCurrentContext();
+    auto component = InjectedComponents.find(std::make_pair(pWrapperTable, std::string(pNameSpace)));
+    if (component == InjectedComponents.end())
+        throw std::runtime_error(std::string("The wrapper object of ") + pNameSpace + " has not been injected");
+    Local<Object> wrapper = component->second.Get(isolate);
+    Local<v8::Value> function;
+    if (!wrapper->Get(context, NewUtf8String(isolate, "_fromHandle")).ToLocal(&function) || !function->IsFunction())
+        throw std::runtime_error(std::string("The injected object is not a wrapper of ") + pNameSpace);
+    Local<v8::Value> argument = NewUtf8String(isolate, std::to_string((uint64_t) (uintptr_t) pHandle).c_str());
+    Local<v8::Value> instance;
+    if (!function.As<Function>()->Call(context, wrapper, 1, &argument).ToLocal(&instance))
+        throw std::runtime_error(std::string("Could not create an object of ") + pNameSpace);
+    return instance;
+}
+`)
+}
+
+// writeNodeInjectionMethod writes the method that injects another component. It takes the wrapper object of the component,
+// or the address of its symbol lookup method.
+func writeNodeInjectionMethod(component ComponentDefinition, method ComponentDefinitionMethod, implw LanguageWriter, NameSpace string) error {
+	implw.Writeln("")
+	implw.Writeln("void C%sWrapper::%s(const FunctionCallbackInfo<v8::Value>& args)", NameSpace, method.MethodName)
+	implw.Writeln("{")
+	implw.Writeln("    Isolate* isolate = args.GetIsolate();")
+	implw.Writeln("    HandleScope scope(isolate);")
+	implw.Writeln("    try {")
+	implw.Writeln("        if (!args[0]->IsString())")
+	implw.Writeln("            throw std::runtime_error(\"Expected string parameter 0 (%s)\");", method.Params[0].ParamName)
+	implw.Writeln("        v8::String::Utf8Value utf8NameSpace(isolate, args[0]);")
+	implw.Writeln("        std::string sNameSpace = *utf8NameSpace;")
+	implw.Writeln("        Local<v8::Value> symbolLookupMethod = args[1];")
+	for _, subComponent := range component.ImportedComponentDefinitions {
+		implw.Writeln("        if (args[1]->IsObject() && (sNameSpace == \"%s\")) {", subComponent.NameSpace)
+		implw.Writeln("            Local<v8::Value> function;")
+		implw.Writeln("            if (!args[1].As<Object>()->Get(isolate->GetCurrentContext(), NewUtf8String(isolate, \"%s\")).ToLocal(&function) || !function->IsFunction())", subComponent.Global.SymbolLookupMethod)
+		implw.Writeln("                throw std::runtime_error(\"The injected object is not a wrapper of %s\");", subComponent.NameSpace)
+		implw.Writeln("            if (!function.As<Function>()->Call(isolate->GetCurrentContext(), args[1], 0, nullptr).ToLocal(&symbolLookupMethod))")
+		implw.Writeln("                return;")
+		implw.Writeln("        }")
+	}
+	implw.Writeln("        uint64_t nSymbolLookupMethod = ReadUInt64(isolate, symbolLookupMethod, \"parameter 1 (%s)\");", method.Params[1].ParamName)
+	implw.Writeln("        s%sDynamicWrapperTable * wrapperTable = C%sBaseClass::getDynamicWrapperTable(args.Holder());", NameSpace, NameSpace)
+	implw.Writeln("        CheckError(isolate, wrapperTable, nullptr, wrapperTable->m_%s(sNameSpace.c_str(), (void*) (uintptr_t) nSymbolLookupMethod));", method.MethodName)
+	if len(component.ImportedComponentDefinitions) > 0 {
+		implw.Writeln("        if (args[1]->IsObject())")
+		implw.Writeln("            InjectedComponents[std::make_pair(wrapperTable, sNameSpace)].Reset(isolate, args[1].As<Object>());")
+	}
+	implw.Writeln("    } catch (std::exception & E) {")
+	implw.Writeln("        RaiseError(isolate, E.what());")
+	implw.Writeln("    }")
+	implw.Writeln("}")
+	implw.Writeln("")
+	return nil
+}
+
+// writeNodeInstanceHelpers writes the functions of the base class that read and create JavaScript objects.
+func writeNodeInstanceHelpers(component ComponentDefinition, implw LanguageWriter, NameSpace string) {
+	implw.Writeln("%sHandle C%sBaseClass::ReadInstance(v8::Isolate * isolate, v8::Local<v8::Value> value, bool isOptional, bool isImported, const char * pName)", NameSpace, NameSpace)
+	implw.Writeln("{")
+	implw.Writeln("    if (isOptional && value->IsNullOrUndefined())")
+	implw.Writeln("        return nullptr;")
+	implw.Writeln("    // Objects of an imported component come from another addon, which has its own templates but the same layout")
+	implw.Writeln("    if (!value->IsObject() || (value.As<Object>()->InternalFieldCount() != NODEWRAPPER_FIELDCOUNT) ||")
+	implw.Writeln("        (!isImported && !Local<FunctionTemplate>::New(isolate, C%s%s::functionTemplate)->HasInstance(value)))", NameSpace, component.Global.BaseClassName)
+	implw.Writeln("        throw std::runtime_error(std::string(\"Expected object for \") + pName);")
+	implw.Writeln("    auto Field = value.As<Object>()->GetInternalField(NODEWRAPPER_HANDLEINDEX);")
+	implw.Writeln("    if (!Field.As<v8::Value>()->IsExternal())")
+	implw.Writeln("        throw std::runtime_error(std::string(\"Invalid object for \") + pName);")
+	implw.Writeln("    return (%sHandle) Field.As<v8::External>()->Value();", NameSpace)
+	implw.Writeln("}")
+	implw.Writeln("")
+	implw.Writeln("// Creates an object of the class that the instance really has, which can be derived from the declared one")
+	implw.Writeln("v8::Local<v8::Value> C%sBaseClass::NewDerivedInstance(s%sDynamicWrapperTable * pWrapperTable, %sHandle pHandle, v8::Local<v8::Object> (*newDeclaredInstance)(s%sDynamicWrapperTable *, %sHandle))", NameSpace, NameSpace, NameSpace, NameSpace, NameSpace)
+	implw.Writeln("{")
+	implw.Writeln("    if (pHandle == nullptr)")
+	implw.Writeln("        return Null(Isolate::GetCurrent());")
+	if component.Global.ClassTypeIdMethod != "" {
+		tableEntry := fmt.Sprintf("pWrapperTable->m_%s_%s", component.Global.BaseClassName, component.Global.ClassTypeIdMethod)
+		implw.Writeln("    uint64_t nClassTypeId = 0;")
+		implw.Writeln("    if ((%s != nullptr) && (%s(pHandle, &nClassTypeId) == 0)) {", tableEntry, tableEntry)
+		implw.Writeln("        switch (nClassTypeId) {")
+		for i := range component.Classes {
+			class := component.Classes[i]
+			classTypeID, plainString := class.classTypeId(NameSpace)
+			implw.Writeln("            case 0x%016XULL: return C%s%s::NewInstance(pWrapperTable, pHandle); // \"%s\"", classTypeID, NameSpace, class.ClassName, plainString)
+		}
+		implw.Writeln("        }")
+		implw.Writeln("    }")
+	}
+	implw.Writeln("    return newDeclaredInstance(pWrapperTable, pHandle);")
+	implw.Writeln("}")
+	implw.Writeln("")
+	if nodeHasCallbacks(component) {
+		implw.Writeln("void C%sBaseClass::ClearCallbacks(const FunctionCallbackInfo<v8::Value>& args)", NameSpace)
+		implw.Writeln("{")
+		implw.Writeln("    auto Field = args.Holder()->GetInternalField(NODEWRAPPER_HANDLEINDEX);")
+		implw.Writeln("    void * pHandle = Field.As<v8::Value>()->IsExternal() ? Field.As<v8::External>()->Value() : nullptr;")
+		implw.Writeln("    ClearCallbackContexts(getDynamicWrapperTable(args.Holder()), pHandle);")
+		implw.Writeln("}")
+		implw.Writeln("")
+	}
+}
+
+// writeNodeWrapperHelpers writes the functions of getNodeWrapperHelpers.
+func writeNodeWrapperHelpers(component ComponentDefinition, implw LanguageWriter, NameSpace string) {
+	implw.Writeln("")
+	implw.Writeln("// Used by other components to create the objects that they get from this one")
+	implw.Writeln("void C%sWrapper::_fromHandle(const FunctionCallbackInfo<v8::Value>& args)", NameSpace)
+	implw.Writeln("{")
+	implw.Writeln("    try {")
+	implw.Writeln("        %sHandle pHandle = (%sHandle) (uintptr_t) ReadUInt64(args.GetIsolate(), args[0], \"parameter 0 (Handle)\");", NameSpace, NameSpace)
+	implw.Writeln("        args.GetReturnValue().Set(NewDerivedInstance(getDynamicWrapperTable(args.Holder()), pHandle, C%s%s::NewInstance));", NameSpace, component.Global.BaseClassName)
+	implw.Writeln("    } catch (std::exception & E) {")
+	implw.Writeln("        RaiseError(args.GetIsolate(), E.what());")
+	implw.Writeln("    }")
+	implw.Writeln("}")
+	for _, name := range getNodeWrapperHelpers(component)[1:] {
+		implw.Writeln("")
+		if name == "ReadMemory" {
+			implw.Writeln("// Copies a buffer whose address was passed to a callback")
+		} else {
+			implw.Writeln("// Writes bytes to a buffer whose address was passed to a callback")
+		}
+		implw.Writeln("void C%sWrapper::%s(const FunctionCallbackInfo<v8::Value>& args)", NameSpace, name)
+		implw.Writeln("{")
+		implw.Writeln("    Isolate* isolate = args.GetIsolate();")
+		implw.Writeln("    try {")
+		implw.Writeln("        char * pAddress = (char *) (uintptr_t) ReadUInt64(isolate, args[0], \"parameter 0 (Address)\");")
+		if name == "ReadMemory" {
+			implw.Writeln("        size_t nLength = (size_t) ReadUInt64(isolate, args[1], \"parameter 1 (Length)\");")
+			implw.Writeln("        if ((pAddress == nullptr) && (nLength > 0))")
+			implw.Writeln("            throw std::runtime_error(\"Invalid address\");")
+			implw.Writeln("        Local<Object> buffer;")
+			implw.Writeln("        if (node::Buffer::Copy(isolate, pAddress, nLength).ToLocal(&buffer))")
+			implw.Writeln("            args.GetReturnValue().Set(buffer);")
+		} else {
+			implw.Writeln("        if (!args[1]->IsUint8Array())")
+			implw.Writeln("            throw std::runtime_error(\"Expected Uint8Array for parameter 1 (Bytes)\");")
+			implw.Writeln("        if ((pAddress == nullptr) && (args[1].As<Uint8Array>()->ByteLength() > 0))")
+			implw.Writeln("            throw std::runtime_error(\"Invalid address\");")
+			implw.Writeln("        args[1].As<Uint8Array>()->CopyContents(pAddress, args[1].As<Uint8Array>()->ByteLength());")
+		}
+		implw.Writeln("    } catch (std::exception & E) {")
+		implw.Writeln("        RaiseError(isolate, E.what());")
+		implw.Writeln("    }")
+		implw.Writeln("}")
+	}
+}
+
+// writeNodeCallbacks writes the registry of the JavaScript functions, and a C function for each function type that calls them.
+func writeNodeCallbacks(component ComponentDefinition, implw LanguageWriter, NameSpace string) error {
+	implw.Writeln("/*************************************************************************************************************************")
+	implw.Writeln(" Callbacks")
+	implw.Writeln("**************************************************************************************************************************/")
+	implw.Writeln("")
+	implw.Writeln("typedef s%sDynamicWrapperTable NodeWrapperTable;", NameSpace)
+	writeNodeLines(implw, `
+// Is thrown when a callback has thrown a JavaScript exception
+struct NodeCallbackException {};
+
+// The JavaScript functions that were passed to one method call
+struct NodeCallbackContext {
+    Isolate* m_pIsolate;
+    NodeWrapperTable * m_pWrapperTable;
+    void * m_pHandle;
+    std::map<std::string, Global<Function>> m_Functions;
+};
+
+// The user data of a callback is the id of its context. An id is never used again, so a library that still calls a callback
+// after its context has been removed calls nothing.
+// The objects are never destroyed, because the isolate can end before static objects.
+static std::map<uintptr_t, NodeCallbackContext> & CallbackContexts = *new std::map<uintptr_t, NodeCallbackContext>;
+static uintptr_t nLastCallbackContext = 0;
+// Function types without user data have one context for each type
+static std::map<std::string, uintptr_t> & CallbackSlots = *new std::map<std::string, uintptr_t>;
+static Global<v8::Value> & PendingCallbackException = *new Global<v8::Value>;
+static std::atomic<bool> bCalledFromOtherThread(false);
+static const std::thread::id CallbackThread = std::this_thread::get_id();
+
+static inline NodeCallbackContext * FindCallbackContext(const char * pFunctionType, void * pUserData)
+{
+    if (std::this_thread::get_id() != CallbackThread) {
+        // JavaScript can only run on its own thread. The next method call reports this.
+        bCalledFromOtherThread = true;
+        return nullptr;
+    }
+    // The exception of an earlier callback has not reached the caller yet
+    if (!PendingCallbackException.IsEmpty())
+        return nullptr;
+    auto context = CallbackContexts.find((uintptr_t) pUserData);
+    if ((context == CallbackContexts.end()) && (pUserData == nullptr)) {
+        auto slot = CallbackSlots.find(pFunctionType);
+        if (slot != CallbackSlots.end())
+            context = CallbackContexts.find(slot->second);
+    }
+    if ((context == CallbackContexts.end()) || (context->second.m_Functions.count(pFunctionType) == 0))
+        return nullptr;
+    return &context->second;
+}
+
+static inline void CheckCallbackException(Isolate* isolate)
+{
+    if (!PendingCallbackException.IsEmpty()) {
+        Local<v8::Value> exception = PendingCallbackException.Get(isolate);
+        PendingCallbackException.Reset();
+        isolate->ThrowException(exception);
+        throw NodeCallbackException();
+    }
+    if (bCalledFromOtherThread.exchange(false))
+        throw std::runtime_error("The library called a callback from another thread, which is not supported by the Node.js binding");
+}
+
+static inline void ClearCallbackContexts(NodeWrapperTable * pWrapperTable, void * pHandle)
+{
+    for (auto context = CallbackContexts.begin(); context != CallbackContexts.end();) {
+        if ((context->second.m_pWrapperTable == pWrapperTable) && (context->second.m_pHandle == pHandle))
+            context = CallbackContexts.erase(context);
+        else
+            context++;
+    }
+}
+
+// Registers the JavaScript functions of a method call, and removes them again if the call fails
+class NodeCallbackRegistration {
+private:
+    Isolate* m_pIsolate;
+    NodeWrapperTable * m_pWrapperTable;
+    void * m_pHandle;
+    uintptr_t m_nContext;
+    bool m_bUsesUserData;
+    std::map<std::string, uintptr_t> m_PreviousSlots;
+public:
+    NodeCallbackRegistration(Isolate* isolate, NodeWrapperTable * pWrapperTable, void * pHandle)
+        : m_pIsolate(isolate), m_pWrapperTable(pWrapperTable), m_pHandle(pHandle), m_nContext(0), m_bUsesUserData(false)
+    {
+    }
+
+    ~NodeCallbackRegistration()
+    {
+        if (m_nContext == 0)
+            return;
+        CallbackContexts.erase(m_nContext);
+        for (auto & slot : m_PreviousSlots)
+            CallbackSlots[slot.first] = slot.second;
+    }
+
+    bool Add(const char * pFunctionType, Local<v8::Value> function, bool bHasUserData)
+    {
+        if (function->IsNullOrUndefined())
+            return false;
+        if (!function->IsFunction())
+            throw std::runtime_error(std::string("Expected function or null for ") + pFunctionType);
+        if (m_nContext == 0) {
+            m_nContext = ++nLastCallbackContext;
+            NodeCallbackContext & context = CallbackContexts[m_nContext];
+            context.m_pIsolate = m_pIsolate;
+            context.m_pWrapperTable = m_pWrapperTable;
+            context.m_pHandle = m_pHandle;
+        }
+        CallbackContexts[m_nContext].m_Functions[pFunctionType].Reset(m_pIsolate, function.As<Function>());
+        if (bHasUserData) {
+            m_bUsesUserData = true;
+        } else {
+            m_PreviousSlots[pFunctionType] = CallbackSlots[pFunctionType];
+            CallbackSlots[pFunctionType] = m_nContext;
+        }
+        return true;
+    }
+
+    void * GetUserData()
+    {
+        return m_bUsesUserData ? (void *) m_nContext : nullptr;
+    }
+
+    void Keep()
+    {
+        m_nContext = 0;
+    }
+};
+
+// Several results of a callback are the members of an object, a single result is the value itself
+static inline Local<v8::Value> GetCallbackResult(Isolate* isolate, Local<v8::Value> result, const char * pName, bool isSingleResult)
+{
+    if (isSingleResult)
+        return result;
+    Local<v8::Value> value = Undefined(isolate);
+    if (result->IsObject() && !result.As<Object>()->Get(isolate->GetCurrentContext(), NewUtf8String(isolate, pName)).ToLocal(&value))
+        throw std::runtime_error(std::string("Could not read the callback result ") + pName);
+    return value;
+}
+`)
+	for _, functionType := range component.Functions {
+		if !isNodeFunctionTypeSupported(functionType) {
+			implw.Writeln("// %s is not supported by the Node.js binding", functionType.FunctionName)
+			implw.Writeln("")
+			continue
+		}
+		if err := writeNodeCallback(functionType, implw, NameSpace); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// getNodeCallbackElement returns the C type of a value or an array element, the expression that converts the C value %s to JavaScript,
+// and the expression that converts the JavaScript value "value" to C.
+func getNodeCallbackElement(param ComponentDefinitionParam, NameSpace string, source string) (string, string, string, error) {
+	name := fmt.Sprintf("\"%s\"", param.ParamName)
+	elementType := param.ParamType
+	switch param.ParamType {
+	case "enum":
+		cType := getNodeEnumCType(param.ParamClass, NameSpace)
+		return cType, fmt.Sprintf("Integer::New(isolate, (int) %s)", source), fmt.Sprintf("(%s) (int) ReadNumber(isolate, value, %s)", cType, name), nil
+	case "struct", "structarray":
+		return fmt.Sprintf("s%s%s", NameSpace, param.ParamClass), fmt.Sprintf("convert%s%sToObject(isolate, %s)", NameSpace, param.ParamClass, source),
+			fmt.Sprintf("convertObjectTo%s%s(isolate, value)", NameSpace, param.ParamClass), nil
+	case "class", "optionalclass":
+		return NameSpace + "Handle", getNodeInstanceExpression(param.ParamClass, NameSpace, source, "wrapperTable"), "", nil
+	case "basicarray":
+		elementType = param.ParamClass
+	}
+	cType, err := getCParameterTypeName(elementType, NameSpace, "")
+	if err != nil {
+		return "", "", "", err
+	}
+	toV8, err := getNodeScalarToV8Expression(elementType, source)
+	if err != nil {
+		return "", "", "", err
+	}
+	fromV8 := ""
+	switch elementType {
+	case "uint64":
+		fromV8 = fmt.Sprintf("ReadUInt64(isolate, value, %s)", name)
+	case "int64":
+		fromV8 = fmt.Sprintf("ReadInt64(isolate, value, %s)", name)
+	case "pointer":
+		fromV8 = fmt.Sprintf("(void *) (uintptr_t) ReadUInt64(isolate, value, %s)", name)
+	case "bool":
+		fromV8 = "value->BooleanValue(isolate)"
+	case "single", "double":
+		fromV8 = fmt.Sprintf("(%s) ReadNumber(isolate, value, %s)", cType, name)
+	default:
+		// through a 64 bit integer, because the conversion of a negative double to an unsigned type is undefined
+		fromV8 = fmt.Sprintf("(%s) (int64_t) ReadNumber(isolate, value, %s)", cType, name)
+	}
+	return cType, toV8, fromV8, nil
+}
+
+func writeNodeCallback(functionType ComponentDefinitionFunctionType, implw LanguageWriter, NameSpace string) error {
+	parameters := []string{}
+	defaults := []string{}
+	arguments := []string{}
+	results := []string{}
+	resultCount := 0
+	for _, param := range functionType.Params {
+		if param.ParamPass != "in" {
+			resultCount++
+		}
+	}
+	userData := "nullptr"
+	for _, param := range functionType.Params {
+		name := "p" + param.ParamName
+		if param.ParamPass == "in" {
+			if wasmIsUserDataParam(param) {
+				parameters = append(parameters, NameSpace+"_pvoid "+name)
+				userData = name
+				continue
+			}
+			switch param.ParamType {
+			case "string":
+				parameters = append(parameters, "const char * "+name)
+				arguments = append(arguments, fmt.Sprintf("arguments.push_back(NewUtf8String(isolate, %s != nullptr ? %s : \"\"));", name, name))
+				continue
+			case "struct":
+				cType, toV8, _, err := getNodeCallbackElement(param, NameSpace, "*"+name)
+				if err != nil {
+					return err
+				}
+				parameters = append(parameters, fmt.Sprintf("const %s * %s", cType, name))
+				arguments = append(arguments, fmt.Sprintf("if (%s == nullptr)", name), "    arguments.push_back(Null(isolate));", "else", fmt.Sprintf("    arguments.push_back(%s);", toV8))
+				continue
+			case "basicarray", "structarray":
+				cType, toV8, _, err := getNodeCallbackElement(param, NameSpace, name+"[index]")
+				if err != nil {
+					return err
+				}
+				count := "n" + param.ParamName + "Count"
+				parameters = append(parameters, fmt.Sprintf("%s_uint64 %s", NameSpace, count), fmt.Sprintf("const %s * %s", cType, name))
+				array := "array" + param.ParamName
+				arguments = append(arguments,
+					fmt.Sprintf("Local<Array> %s = Array::New(isolate, %s != nullptr ? (int) %s : 0);", array, name, count),
+					fmt.Sprintf("for (uint32_t index = 0; index < %s->Length(); index++)", array),
+					fmt.Sprintf("    %s->Set(context, index, %s).Check();", array, toV8),
+					fmt.Sprintf("arguments.push_back(%s);", array))
+				continue
+			}
+			cType, toV8, _, err := getNodeCallbackElement(param, NameSpace, name)
+			if err != nil {
+				return err
+			}
+			parameters = append(parameters, cType+" "+name)
+			arguments = append(arguments, fmt.Sprintf("arguments.push_back(%s);", toV8))
+			continue
+		}
+
+		getValue := fmt.Sprintf("value = GetCallbackResult(isolate, result, \"%s\", %t);", param.ParamName, resultCount == 1)
+		needed := "p" + param.ParamName + "Needed"
+		size := "n" + param.ParamName + "Size"
+		if param.ParamType == "string" {
+			parameters = append(parameters, fmt.Sprintf("%s_uint32 %s, %s_uint32 * %s, char * %s", NameSpace, size, NameSpace, needed, name))
+			defaults = append(defaults, fmt.Sprintf("if (%s != nullptr) *%s = 1;", needed, needed), fmt.Sprintf("if ((%s != nullptr) && (%s > 0)) %s[0] = 0;", name, size, name))
+			results = append(results, getValue,
+				"if (!value->IsNullOrUndefined()) {",
+				"    if (!value->IsString())",
+				fmt.Sprintf("        throw std::runtime_error(\"Expected string for %s\");", param.ParamName),
+				"    v8::String::Utf8Value utf8(isolate, value);",
+				fmt.Sprintf("    if (%s != nullptr) *%s = (%s_uint32) utf8.length() + 1;", needed, needed, NameSpace),
+				fmt.Sprintf("    if ((%s != nullptr) && (%s > 0)) {", name, size),
+				fmt.Sprintf("        size_t length = std::min((size_t) %s - 1, (size_t) utf8.length());", size),
+				fmt.Sprintf("        std::memcpy(%s, *utf8, length);", name),
+				fmt.Sprintf("        %s[length] = 0;", name),
+				"    }",
+				"}")
+			continue
+		}
+		cType, _, fromV8, err := getNodeCallbackElement(param, NameSpace, name)
+		if err != nil {
+			return err
+		}
+		if param.ParamType == "basicarray" || param.ParamType == "structarray" {
+			parameters = append(parameters, fmt.Sprintf("%s_uint64 %s, %s_uint64 * %s, %s * %s", NameSpace, size, NameSpace, needed, cType, name))
+			defaults = append(defaults, fmt.Sprintf("if (%s != nullptr) *%s = 0;", needed, needed))
+			results = append(results, getValue,
+				"if (!value->IsNullOrUndefined()) {",
+				fmt.Sprintf("    Local<Object> array = ReadArray(value, \"%s\");", param.ParamName),
+				"    uint64_t length = GetArrayLength(array);",
+				fmt.Sprintf("    if (%s != nullptr) *%s = length;", needed, needed),
+				fmt.Sprintf("    for (uint32_t index = 0; (%s != nullptr) && (index < std::min<uint64_t>(length, %s)); index++) {", name, size),
+				"        if (!array->Get(context, index).ToLocal(&value))",
+				fmt.Sprintf("            throw std::runtime_error(\"Could not read an element of %s\");", param.ParamName),
+				fmt.Sprintf("        %s[index] = %s;", name, fromV8),
+				"    }",
+				"}")
+			continue
+		}
+		parameters = append(parameters, cType+" * "+name)
+		defaults = append(defaults, fmt.Sprintf("if (%s != nullptr) std::memset((void *) %s, 0, sizeof(*%s));", name, name, name))
+		results = append(results, getValue, fmt.Sprintf("if ((%s != nullptr) && !value->IsNullOrUndefined())", name), fmt.Sprintf("    *%s = %s;", name, fromV8))
+	}
+
+	implw.Writeln("static void NodeCallback_%s(%s)", functionType.FunctionName, strings.Join(parameters, ", "))
+	implw.Writeln("{")
+	implw.Writelns("    ", defaults)
+	implw.Writeln("    NodeCallbackContext * callbackContext = FindCallbackContext(\"%s\", %s);", functionType.FunctionName, userData)
+	implw.Writeln("    if (callbackContext == nullptr)")
+	implw.Writeln("        return;")
+	implw.Writeln("    Isolate* isolate = callbackContext->m_pIsolate;")
+	implw.Writeln("    HandleScope scope(isolate);")
+	implw.Writeln("    Local<Context> context = isolate->GetCurrentContext();")
+	implw.Writeln("    // The function can remove its own context, so it must not be used after the call")
+	implw.Writeln("    Local<Function> function = callbackContext->m_Functions[\"%s\"].Get(isolate);", functionType.FunctionName)
+	implw.Writeln("    [[maybe_unused]] NodeWrapperTable * wrapperTable = callbackContext->m_pWrapperTable;")
+	implw.Writeln("    TryCatch tryCatch(isolate);")
+	implw.Writeln("    try {")
+	implw.Writeln("        std::vector<Local<v8::Value>> arguments;")
+	implw.Writelns("        ", arguments)
+	implw.Writeln("        Local<v8::Value> result;")
+	implw.Writeln("        if (function->Call(context, Undefined(isolate), (int) arguments.size(), arguments.data()).ToLocal(&result)) {")
+	if len(results) > 0 {
+		implw.Writeln("            Local<v8::Value> value;")
+	}
+	implw.Writelns("            ", results)
+	implw.Writeln("        }")
+	implw.Writeln("    } catch (std::exception & E) {")
+	implw.Writeln("        if (!tryCatch.HasCaught())")
+	implw.Writeln("            isolate->ThrowException(Exception::TypeError(NewUtf8String(isolate, E.what())));")
+	implw.Writeln("    }")
+	implw.Writeln("    if (tryCatch.HasCaught() && !tryCatch.HasTerminated())")
+	implw.Writeln("        PendingCallbackException.Reset(isolate, tryCatch.Exception());")
+	implw.Writeln("}")
+	implw.Writeln("")
+	return nil
 }
