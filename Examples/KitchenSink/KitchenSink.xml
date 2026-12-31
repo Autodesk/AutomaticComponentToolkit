@@ -19,6 +19,7 @@
 
 	<bindings>
 		<binding language="Cpp" indentation="tabs" />
+		<binding language="Go" indentation="tabs" />
 		<binding language="CppDynamic" indentation="tabs" />
 		<binding language="CDynamic" indentation="tabs" />
 		<binding language="WASM" indentation="tabs" />

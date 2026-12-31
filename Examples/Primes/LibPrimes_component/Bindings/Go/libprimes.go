@@ -19,6 +19,9 @@ package libprimes
 
 /*
 #cgo linux LDFLAGS: -ldl
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "libprimes_dynamic.h"
 
 extern void progressCallback(LibPrimes_single, bool *);
@@ -39,6 +42,24 @@ type ref = C.LibPrimesHandle
 type PrimeFactor struct {
 	Prime uint64
 	Multiplicity uint32
+}
+
+// readC reads the struct from the memory of its C counterpart, which has no padding.
+func (s *PrimeFactor) readC(p unsafe.Pointer) {
+	offset := uintptr(0)
+  *(*[8]byte)(unsafe.Pointer(&s.Prime)) = *(*[8]byte)(unsafe.Pointer(uintptr(p) + offset))
+  offset += 8
+  *(*[4]byte)(unsafe.Pointer(&s.Multiplicity)) = *(*[4]byte)(unsafe.Pointer(uintptr(p) + offset))
+  offset += 4
+}
+
+// writeC writes the struct to the memory of its C counterpart, which has no padding.
+func (s *PrimeFactor) writeC(p unsafe.Pointer) {
+	offset := uintptr(0)
+  *(*[8]byte)(unsafe.Pointer(uintptr(p) + offset)) = *(*[8]byte)(unsafe.Pointer(&s.Prime))
+  offset += 8
+  *(*[4]byte)(unsafe.Pointer(uintptr(p) + offset)) = *(*[4]byte)(unsafe.Pointer(&s.Multiplicity))
+  offset += 4
 }
 
 // Error constants for LibPrimes.
@@ -94,30 +115,99 @@ func makeError(errorcode uint32) error {
 	return &WrappedError{errorcode, errorMessage(uint32(errorcode))}
 }
 
+// goString returns the string in a buffer that holds count bytes including the terminating zero.
+func goString(buffer []byte, count C.uint32_t) string {
+	if count == 0 || int(count) > len(buffer) {
+		return ""
+	}
+	return string(buffer[:count-1])
+}
+
+// callbackContext holds the Go functions that were passed to one call of a method.
+type callbackContext struct {
+	announced [1]uint64 // sizes that the callback reported when it was asked for them
+	wrapper Wrapper
+	owner ref // the instance that the functions were passed to
+	key uintptr
+	userData uintptr
+	progressCallbackFunc ProgressCallbackFunc
+}
+
+var callbackContextMutex sync.RWMutex
+var callbackContexts = make(map[uintptr]*callbackContext)
+
+// register stores the context, and returns the user data that identifies it when the library calls back.
+func (context *callbackContext) register(userData uintptr) uintptr {
+	context.userData = userData
+	// The address is a unique key. It is never freed, as the library may keep it.
+	context.key = uintptr(C.malloc(1))
+	callbackContextMutex.Lock()
+	defer callbackContextMutex.Unlock()
+	callbackContexts[context.key] = context
+	return context.key
+}
+
+// removeCallbackContexts drops the Go functions of all contexts that match.
+func removeCallbackContexts(match func(context *callbackContext) bool) {
+	callbackContextMutex.Lock()
+	defer callbackContextMutex.Unlock()
+	for key, context := range callbackContexts {
+		if match(context) {
+			delete(callbackContexts, key)
+		}
+	}
+}
+
+func (context *callbackContext) remove() {
+	callbackContextMutex.Lock()
+	defer callbackContextMutex.Unlock()
+	delete(callbackContexts, context.key)
+}
+
+func findCallbackContext(userData uintptr) *callbackContext {
+	callbackContextMutex.RLock()
+	defer callbackContextMutex.RUnlock()
+	return callbackContexts[userData]
+}
+
+// bufferCount returns how many elements may be written to a buffer of the library. A library asks for the size first, and
+// then passes a buffer of at least that size, even if it reports a smaller capacity.
+func (context *callbackContext) bufferCount(index int, count int, capacity uint64, hasBuffer bool) uint64 {
+	if !hasBuffer {
+		atomic.StoreUint64(&context.announced[index], uint64(count))
+		return 0
+	}
+	if announced := atomic.SwapUint64(&context.announced[index], 0); announced > capacity {
+		capacity = announced
+	}
+	if uint64(count) < capacity {
+		return uint64(count)
+	}
+	return capacity
+}
+
 // ProgressCallbackFunc callback to report calculation progress and query whether it should be aborted.
-// The library calls the function that was passed most recently, regardless of the instance it was passed to.
+// Without user data, the library calls the function that was passed most recently, regardless of the instance it was passed to.
 type ProgressCallbackFunc = func(progressPercentage float32, shouldAbort *bool)
 
-var progressCallbackFunc atomic.Value // the current ProgressCallbackFunc
+var progressCallbackSlot atomic.Value // the context of the most recent ProgressCallbackFunc
 
 //export progressCallback
 func progressCallback(progressPercentage C.LibPrimes_single, shouldAbort *C.bool) {
-	_callback, _ := progressCallbackFunc.Load().(ProgressCallbackFunc)
-	if _callback == nil {
+	_context, _ := progressCallbackSlot.Load().(*callbackContext)
+	if _context == nil || _context.progressCallbackFunc == nil {
 		return
 	}
-	_callback(float32(progressPercentage), (*bool)(shouldAbort))
+	_shouldAbortValue := bool(*shouldAbort)
+	_context.progressCallbackFunc(float32(progressPercentage), &_shouldAbortValue)
+	*shouldAbort = C.bool(_shouldAbortValue)
 }
 
-// registerProgressCallbackFunc makes callback the current ProgressCallbackFunc. It returns the C function to pass to the library,
-// and a function that restores the previous callback.
-func registerProgressCallbackFunc(callback ProgressCallbackFunc) (C.LibPrimesProgressCallback, func()) {
-	if callback == nil {
-		return nil, func() {}
-	}
-	previous, _ := progressCallbackFunc.Load().(ProgressCallbackFunc)
-	progressCallbackFunc.Store(callback)
-	return (C.LibPrimesProgressCallback)(C.progressCallback), func() { progressCallbackFunc.Store(previous) }
+// setProgressCallbackSlot makes context the current one of all ProgressCallbackFuncs without user data. It returns a function that restores the previous one.
+func setProgressCallbackSlot(context *callbackContext) func() {
+	previous, _ := progressCallbackSlot.Load().(*callbackContext)
+	progressCallbackSlot.Store(context)
+	return func() { progressCallbackSlot.Store(previous) }
 }
 
 // Wrapper represents the number wrapper
@@ -162,8 +252,35 @@ func (inst Base) Release() error {
 func (inst Base) Equal(w Base) bool {
 	return inst.Ref == w.Ref
 }
+
+// AsDerived returns inst as a value of its most derived class. Use a type switch or type assertion on the result.
+// The result shares the C pointer with inst, so release only one of them.
+func (inst Base) AsDerived() (interface{}, error) {
+	classTypeId, err := inst.ClassTypeId()
+	if err != nil {
+		return nil, err
+	}
+	switch classTypeId {
+	case 0x11F9CFC626592744: // first 64 bits of the SHA1 of "LibPrimes::Calculator"
+		return Calculator{inst}, nil
+	case 0x6C7A0FD2ECC65118: // first 64 bits of the SHA1 of "LibPrimes::FactorizationCalculator"
+		return FactorizationCalculator{Calculator{inst}}, nil
+	case 0x58F1CCC31D38375B: // first 64 bits of the SHA1 of "LibPrimes::SieveCalculator"
+		return SieveCalculator{Calculator{inst}}, nil
+	}
+	return inst, nil
+}
+
+// ClearCallbacks releases the Go functions that were passed to methods of inst together with user data.
+// They are kept until then, because the library may still call them. If it does so afterwards, nothing happens.
+func (inst Base) ClearCallbacks() {
+	removeCallbackContexts(func(context *callbackContext) bool {
+		return context.owner == inst.Ref && context.wrapper.LibraryHandle == inst.wrapperRef.LibraryHandle
+	})
+}
 // ClassTypeId get Class Type Id.
 func (inst Base) ClassTypeId() (uint64, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var classTypeId C.uint64_t
 	ret := C.CCall_libprimes_base_classtypeid(inst.wrapperRef.LibraryHandle, inst.Ref, &classTypeId)
 	if ret != 0 {
@@ -184,6 +301,7 @@ func (wrapper Wrapper) NewCalculator(r ref) Calculator {
 
 // GetValue returns the current value of this Calculator.
 func (inst Calculator) GetValue() (uint64, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var value C.uint64_t
 	ret := C.CCall_libprimes_calculator_getvalue(inst.wrapperRef.LibraryHandle, inst.Ref, &value)
 	if ret != 0 {
@@ -194,6 +312,7 @@ func (inst Calculator) GetValue() (uint64, error) {
 
 // SetValue sets the value to be factorized.
 func (inst Calculator) SetValue(value uint64) error {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	ret := C.CCall_libprimes_calculator_setvalue(inst.wrapperRef.LibraryHandle, inst.Ref, C.uint64_t(value))
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -203,6 +322,7 @@ func (inst Calculator) SetValue(value uint64) error {
 
 // Calculate performs the specific calculation of this Calculator.
 func (inst Calculator) Calculate() error {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	ret := C.CCall_libprimes_calculator_calculate(inst.wrapperRef.LibraryHandle, inst.Ref)
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -212,7 +332,15 @@ func (inst Calculator) Calculate() error {
 
 // SetProgressCallback sets the progress callback function.
 func (inst Calculator) SetProgressCallback(progressCallback ProgressCallbackFunc) error {
-	_progressCallbackPtr, _progressCallbackRestore := registerProgressCallbackFunc(progressCallback)
+	_context := &callbackContext{wrapper: inst.wrapperRef, owner: inst.Ref}
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
+	var _progressCallbackPtr C.LibPrimesProgressCallback
+	_progressCallbackRestore := func() {}
+	if progressCallback != nil {
+		_context.progressCallbackFunc = progressCallback
+		_progressCallbackPtr = (C.LibPrimesProgressCallback)(C.progressCallback)
+		_progressCallbackRestore = setProgressCallbackSlot(_context)
+	}
 	ret := C.CCall_libprimes_calculator_setprogresscallback(inst.wrapperRef.LibraryHandle, inst.Ref, _progressCallbackPtr)
 	if ret != 0 {
 		_progressCallbackRestore()
@@ -233,7 +361,10 @@ func (wrapper Wrapper) NewFactorizationCalculator(r ref) FactorizationCalculator
 
 // GetPrimeFactors returns the prime factors of this number (without multiplicity).
 func (inst FactorizationCalculator) GetPrimeFactors(primeFactors []PrimeFactor) ([]PrimeFactor, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var neededforprimeFactors C.uint64_t
+	var _primeFactorsBuffer []byte // C structs have no padding, but cgo rounds up their size
+	var filledinprimeFactors C.uint64_t
 	ret := C.CCall_libprimes_factorizationcalculator_getprimefactors(inst.wrapperRef.LibraryHandle, inst.Ref, 0, &neededforprimeFactors, nil)
 	if ret != 0 {
 		return nil, makeError(uint32(ret))
@@ -241,9 +372,17 @@ func (inst FactorizationCalculator) GetPrimeFactors(primeFactors []PrimeFactor) 
 	if len(primeFactors) < int(neededforprimeFactors) {
 	 primeFactors = append(primeFactors, make([]PrimeFactor, int(neededforprimeFactors)-len(primeFactors))...)
 	}
-	ret = C.CCall_libprimes_factorizationcalculator_getprimefactors(inst.wrapperRef.LibraryHandle, inst.Ref, neededforprimeFactors, nil, (*C.sLibPrimesPrimeFactor)(unsafe.Pointer(&primeFactors[0])))
+	var _primeFactorsPtr *C.sLibPrimesPrimeFactor
+	if neededforprimeFactors > 0 {
+		_primeFactorsBuffer = make([]byte, int(neededforprimeFactors)*C.sizeof_sLibPrimesPrimeFactor)
+		_primeFactorsPtr = (*C.sLibPrimesPrimeFactor)(unsafe.Pointer(&_primeFactorsBuffer[0]))
+	}
+	ret = C.CCall_libprimes_factorizationcalculator_getprimefactors(inst.wrapperRef.LibraryHandle, inst.Ref, neededforprimeFactors, &filledinprimeFactors, _primeFactorsPtr)
 	if ret != 0 {
 		return nil, makeError(uint32(ret))
+	}
+	for i := 0; i < int(neededforprimeFactors); i++ {
+		primeFactors[i].readC(unsafe.Pointer(&_primeFactorsBuffer[i*C.sizeof_sLibPrimesPrimeFactor]))
 	}
 	return primeFactors[:int(neededforprimeFactors)], nil
 }
@@ -260,7 +399,9 @@ func (wrapper Wrapper) NewSieveCalculator(r ref) SieveCalculator {
 
 // GetPrimes returns all prime numbers lower or equal to the sieve's value.
 func (inst SieveCalculator) GetPrimes(primes []uint64) ([]uint64, error) {
+	defer runtime.KeepAlive(inst.gcPtr) // the finalizer must not run during the call
 	var neededforprimes C.uint64_t
+	var filledinprimes C.uint64_t
 	ret := C.CCall_libprimes_sievecalculator_getprimes(inst.wrapperRef.LibraryHandle, inst.Ref, 0, &neededforprimes, nil)
 	if ret != 0 {
 		return nil, makeError(uint32(ret))
@@ -268,7 +409,11 @@ func (inst SieveCalculator) GetPrimes(primes []uint64) ([]uint64, error) {
 	if len(primes) < int(neededforprimes) {
 	 primes = append(primes, make([]uint64, int(neededforprimes)-len(primes))...)
 	}
-	ret = C.CCall_libprimes_sievecalculator_getprimes(inst.wrapperRef.LibraryHandle, inst.Ref, neededforprimes, nil, (*C.uint64_t)(unsafe.Pointer(&primes[0])))
+	var _primesPtr *C.uint64_t
+	if neededforprimes > 0 {
+		_primesPtr = (*C.uint64_t)(unsafe.Pointer(&primes[0]))
+	}
+	ret = C.CCall_libprimes_sievecalculator_getprimes(inst.wrapperRef.LibraryHandle, inst.Ref, neededforprimes, &filledinprimes, _primesPtr)
 	if ret != 0 {
 		return nil, makeError(uint32(ret))
 	}
@@ -290,6 +435,7 @@ func (wrapper Wrapper) GetVersion() (uint32, uint32, uint32, error) {
 
 // GetLastError returns the last error recorded on this object.
 func (wrapper Wrapper) GetLastError(instance Base) (string, bool, error) {
+	defer runtime.KeepAlive(instance.gcPtr)
 	var neededforerrorMessage C.uint32_t
 	var filledinerrorMessage C.uint32_t
 	var hasError C.bool
@@ -297,17 +443,18 @@ func (wrapper Wrapper) GetLastError(instance Base) (string, bool, error) {
 	if ret != 0 {
 		return "", false, makeError(uint32(ret))
 	}
-	bufferSizeerrorMessage := neededforerrorMessage
+	bufferSizeerrorMessage := neededforerrorMessage + 1 // never empty
 	buffererrorMessage := make([]byte, bufferSizeerrorMessage)
 	ret = C.CCall_libprimes_getlasterror(wrapper.LibraryHandle, instance.Ref, bufferSizeerrorMessage, &filledinerrorMessage, (*C.char)(unsafe.Pointer(&buffererrorMessage[0])), &hasError)
 	if ret != 0 {
 		return "", false, makeError(uint32(ret))
 	}
-	return string(buffererrorMessage[:(filledinerrorMessage-1)]), bool(hasError), nil
+	return goString(buffererrorMessage, filledinerrorMessage), bool(hasError), nil
 }
 
 // AcquireInstance acquire shared ownership of an Instance.
 func (wrapper Wrapper) AcquireInstance(instance Base) error {
+	defer runtime.KeepAlive(instance.gcPtr)
 	ret := C.CCall_libprimes_acquireinstance(wrapper.LibraryHandle, instance.Ref)
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -317,6 +464,7 @@ func (wrapper Wrapper) AcquireInstance(instance Base) error {
 
 // ReleaseInstance releases shared ownership of an Instance.
 func (wrapper Wrapper) ReleaseInstance(instance Base) error {
+	defer runtime.KeepAlive(instance.gcPtr)
 	ret := C.CCall_libprimes_releaseinstance(wrapper.LibraryHandle, instance.Ref)
 	if ret != 0 {
 		return makeError(uint32(ret))
@@ -346,7 +494,8 @@ func (wrapper Wrapper) CreateSieveCalculator() (SieveCalculator, error) {
 
 // SetJournal handles Library Journaling.
 func (wrapper Wrapper) SetJournal(fileName string) error {
-	ret := C.CCall_libprimes_setjournal(wrapper.LibraryHandle, (*C.char)(unsafe.Pointer(&[]byte(fileName)[0])))
+	_fileNameBytes := append([]byte(fileName), 0)
+	ret := C.CCall_libprimes_setjournal(wrapper.LibraryHandle, (*C.char)(unsafe.Pointer(&_fileNameBytes[0])))
 	if ret != 0 {
 		return makeError(uint32(ret))
 	}
@@ -382,7 +531,9 @@ func (wrapper Wrapper) CheckBinaryVersion() error {
 
 func LoadLibrary (libraryPath string) (Wrapper, error) {
 	var wrapper Wrapper;
-	wrapper.LibraryHandle = C.loadLibPrimesLibrary (C.CString (libraryPath));
+	libraryPathC := C.CString (libraryPath)
+	defer C.free (unsafe.Pointer (libraryPathC))
+	wrapper.LibraryHandle = C.loadLibPrimesLibrary (libraryPathC);
 	if (wrapper.LibraryHandle == nil) {
 		return wrapper, makeError (LIBPRIMES_ERROR_COULDNOTLOADLIBRARY)
 	}
@@ -408,5 +559,6 @@ func (wrapper *Wrapper) Unload() {
 		}
 		wrapper.state.unloaded = true
 	}
+	removeCallbackContexts(func(context *callbackContext) bool { return context.wrapper.LibraryHandle == handle })
 	C.unloadLibPrimesLibrary(handle)
 }
