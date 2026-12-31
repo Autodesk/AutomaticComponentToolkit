@@ -136,3 +136,60 @@ func TestCheckFunctionTypesValidatesParamDescriptions(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckFunctionTypesValidatesParamTypes(t *testing.T) {
+	tests := []struct {
+		name       string
+		paramType  string
+		paramClass string
+		valid      bool
+	}{
+		{"scalar", "uint32", "", true},
+		{"pointer", "pointer", "", true},
+		{"string", "string", "", true},
+		{"basicarray", "basicarray", "uint8", true},
+		{"known class", "class", "Variable", true},
+		{"known optional class", "optionalclass", "Variable", true},
+		{"known enum", "enum", "Color", true},
+		{"known struct", "struct", "Point", true},
+		{"known structarray", "structarray", "Point", true},
+		{"functiontype defined later", "functiontype", "LaterCallback", true},
+		{"class of imported component", "class", "Numbers:Number", true},
+		{"unknown type", "unit32", "", false},
+		{"unknown basicarray class", "basicarray", "Point", false},
+		{"unknown class", "class", "Missing", false},
+		{"enum used as class", "class", "Color", false},
+		{"unknown enum", "enum", "Missing", false},
+		{"unknown struct", "struct", "Missing", false},
+		{"unknown functiontype", "functiontype", "MissingCallback", false},
+		{"unknown class of imported component", "class", "Numbers:Missing", false},
+		{"unknown namespace", "class", "Missing:Number", false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var numbers ComponentDefinition
+			numbers.NameMapsLookup.classMap = map[string]bool{"Number": true}
+
+			var component ComponentDefinition
+			component.ImportedComponentDefinitions = map[string]ComponentDefinition{"Numbers": numbers}
+			component.NameMapsLookup.classMap = map[string]bool{"Variable": true}
+			component.NameMapsLookup.enumMap = map[string]bool{"Color": true}
+			component.NameMapsLookup.structMap = map[string]bool{"Point": true}
+			component.NameMapsLookup.functionTypeMap = make(map[string]bool)
+			component.Functions = []ComponentDefinitionFunctionType{
+				{FunctionName: "FirstCallback", FunctionDescription: "A callback", Params: []ComponentDefinitionParam{
+					{ParamName: "Value", ParamType: test.paramType, ParamClass: test.paramClass, ParamPass: "in", ParamDescription: "A value"},
+				}},
+				{FunctionName: "LaterCallback", FunctionDescription: "Another callback"},
+			}
+			err := component.checkFunctionTypes()
+			if test.valid && err != nil {
+				t.Errorf("checkFunctionTypes rejected type %q class %q: %v", test.paramType, test.paramClass, err)
+			}
+			if !test.valid && err == nil {
+				t.Errorf("checkFunctionTypes accepted type %q class %q", test.paramType, test.paramClass)
+			}
+		})
+	}
+}
