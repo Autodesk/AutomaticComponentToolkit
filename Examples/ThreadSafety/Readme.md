@@ -75,55 +75,94 @@ Each class has the following methods:
 Let's consider below cpp example from `LibThreadSafe_example.cpp`.
 
 ```cpp
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <string>
 #include <thread>
 #include <vector>
-#include <iostream>
 #include "libthreadsafe_dynamic.hpp"
 
-template<typename ArrayReturner>
-void testStringReturn(ArrayReturner& returner)
+const int THREADS = 5;
+const int CALLS = 2000;
+
+void runInThreads(const std::function<void()>& call)
 {
-	std::vector<std::jthread> threads;
-	for (int i = 0; i < 5; ++i) {
-		threads.emplace_back([&returner]() {
-			for (int j = 0; j < 10000; ++j) {
-				returner->GetString();
+	std::vector<std::thread> threads;
+	for (int i = 0; i < THREADS; ++i) {
+		threads.emplace_back([&call]() {
+			for (int j = 0; j < CALLS; ++j) {
+				call();
 			}
 		});
 	}
-}
-
-template<typename ArrayReturner>
-void testThreadSafetyCheck(ArrayReturner& returner)
-{
-	std::vector<std::jthread> threads;
-	for (int i = 0; i < 5; ++i) {
-		threads.emplace_back([&returner]() {
-			for (int j = 0; j < 10000; ++j) {
-				returner->ThreadSafetyCheck();
-			}
-		});
+	for (auto& thread : threads) {
+		thread.join();
 	}
 }
 
-int main()
+template<typename Returner>
+void testStringReturn(Returner& returner)
 {
-	std::string libpath = ("Path to library");
-	auto wrapper = LibThreadSafe::CWrapper::loadLibrary(libpath + ".dll");
+	runInThreads([&returner]() {
+		if (returner->GetString() != "Get random string") {
+			std::cout << "Error: GetString returned a wrong string." << std::endl;
+			std::exit(1);
+		}
+	});
+}
 
-	LibThreadSafe::PStringReturner stringReturner = wrapper->CreateStringReturner();
-	LibThreadSafe::PSoftStringReturner softStringReturner = wrapper->CreateSoftStringReturner();
-	LibThreadSafe::PStrictStringReturner strictStringReturner = wrapper->CreateStrictStringReturner();
+template<typename Returner>
+void testThreadSafetyCheck(Returner& returner)
+{
+	runInThreads([&returner]() { returner->ThreadSafetyCheck(); });
+}
+
+int main(int argc, char ** argv)
+{
+	try
+	{
+		if (argc != 2) {
+			std::cout << "Usage: " << argv[0] << " path/to/libthreadsafe-library" << std::endl;
+			return 1;
+		}
+		auto wrapper = LibThreadSafe::CWrapper::loadLibrary(argv[1]);
+
+		LibThreadSafe::PStringReturner stringReturner = wrapper->CreateStringReturner();
+		LibThreadSafe::PSoftStringReturner softStringReturner = wrapper->CreateSoftStringReturner();
+		LibThreadSafe::PStrictStringReturner strictStringReturner = wrapper->CreateStrictStringReturner();
+
+		// "none": only safe in one thread
+		stringReturner->GetString();
+		stringReturner->ThreadSafetyCheck();
+
+		// "soft": methods that return strings are safe in several threads
+		testStringReturn(softStringReturner);
+
+		// "strict": all methods are safe in several threads
+		testStringReturn(strictStringReturner);
+		testThreadSafetyCheck(strictStringReturner);
+
+		std::cout << "Passed." << std::endl;
+	}
+	catch (std::exception &e)
+	{
+		std::cout << e.what() << std::endl;
+		return 1;
+	}
+	return 0;
 }
 ```
 
-Executing `testStringReturn` and `testThreadSafetyCheck` with `stringReturner` will crash because there is no thread safety mechanism enabled for this instance.
+The example only runs the combinations that are safe:
 
-Executing `testStringReturn` with `softStringReturner` will work as expected. However, it will crash on `testThreadSafetyCheck` because with the `soft`
-value of the `threadsafetyoption` parameter, the thread safety mechanism will lock the instance on the library side only when executing functions that return strings.
+| | `testStringReturn` | `testThreadSafetyCheck` |
+|---|---|---|
+| `stringReturner` (`none`) | can crash | can crash |
+| `softStringReturner` (`soft`) | safe | can crash |
+| `strictStringReturner` (`strict`) | safe | safe |
 
-Executing `testStringReturn` or `testThreadSafetyCheck` on `strictStringReturner` will work as expected in both cases because with the `strict` value of
-the `threadsafetyoption`, the instance on the implementation side will be locked during each function execution.
+With `soft`, the instance on the library side is only locked by methods that return strings. With `strict`, every method locks it.
 
 # 4. Support
 Currently, the `threadsafetyoption` parameter is supported only for Cpp/CppDynamic bindings and Cpp implementation.

@@ -13,43 +13,80 @@ Interface version: 1.0.0
 
 */
 
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <string>
 #include <thread>
 #include <vector>
-#include <iostream>
 #include "libthreadsafe_dynamic.hpp"
 
-template<typename ArrayReturner>
-void testStringReturn(ArrayReturner& returner)
+const int THREADS = 5;
+const int CALLS = 2000;
+
+void runInThreads(const std::function<void()>& call)
 {
-	std::vector<std::jthread> threads;
-	for (int i = 0; i < 5; ++i) {
-		threads.emplace_back([&returner]() {
-			for (int j = 0; j < 10000; ++j) {
-				returner->GetString();
+	std::vector<std::thread> threads;
+	for (int i = 0; i < THREADS; ++i) {
+		threads.emplace_back([&call]() {
+			for (int j = 0; j < CALLS; ++j) {
+				call();
 			}
 		});
 	}
-}
-
-template<typename ArrayReturner>
-void testThreadSafetyCheck(ArrayReturner& returner)
-{
-	std::vector<std::jthread> threads;
-	for (int i = 0; i < 5; ++i) {
-		threads.emplace_back([&returner]() {
-			for (int j = 0; j < 10000; ++j) {
-				returner->ThreadSafetyCheck();
-			}
-		});
+	for (auto& thread : threads) {
+		thread.join();
 	}
 }
 
-int main()
+template<typename Returner>
+void testStringReturn(Returner& returner)
 {
-	std::string libpath = (""); // TODO: put the location of the LibThreadSafe-library file here.
-	auto wrapper = LibThreadSafe::CWrapper::loadLibrary(libpath + "libthreadsafe."); // TODO: add correct suffix of the library
+	runInThreads([&returner]() {
+		if (returner->GetString() != "Get random string") {
+			std::cout << "Error: GetString returned a wrong string." << std::endl;
+			std::exit(1);
+		}
+	});
+}
 
-	LibThreadSafe::PStringReturner stringReturner = wrapper->CreateStringReturner();
-	LibThreadSafe::PSoftStringReturner softStringReturner = wrapper->CreateSoftStringReturner();
-	LibThreadSafe::PStrictStringReturner strictStringReturner = wrapper->CreateStrictStringReturner();
+template<typename Returner>
+void testThreadSafetyCheck(Returner& returner)
+{
+	runInThreads([&returner]() { returner->ThreadSafetyCheck(); });
+}
+
+int main(int argc, char ** argv)
+{
+	try
+	{
+		if (argc != 2) {
+			std::cout << "Usage: " << argv[0] << " path/to/libthreadsafe-library" << std::endl;
+			return 1;
+		}
+		auto wrapper = LibThreadSafe::CWrapper::loadLibrary(argv[1]);
+
+		LibThreadSafe::PStringReturner stringReturner = wrapper->CreateStringReturner();
+		LibThreadSafe::PSoftStringReturner softStringReturner = wrapper->CreateSoftStringReturner();
+		LibThreadSafe::PStrictStringReturner strictStringReturner = wrapper->CreateStrictStringReturner();
+
+		// "none": only safe in one thread
+		stringReturner->GetString();
+		stringReturner->ThreadSafetyCheck();
+
+		// "soft": methods that return strings are safe in several threads
+		testStringReturn(softStringReturner);
+
+		// "strict": all methods are safe in several threads
+		testStringReturn(strictStringReturner);
+		testThreadSafetyCheck(strictStringReturner);
+
+		std::cout << "Passed." << std::endl;
+	}
+	catch (std::exception &e)
+	{
+		std::cout << e.what() << std::endl;
+		return 1;
+	}
+	return 0;
 }

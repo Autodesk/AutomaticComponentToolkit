@@ -14,5 +14,5 @@ The OptClass-component implements an instance of a map from string to instances 
 	2. Cpp
 	3. Pascal
 	4. Python
-	5. Golang (rename files to \*.go from \*._go)
+	5. Golang
 

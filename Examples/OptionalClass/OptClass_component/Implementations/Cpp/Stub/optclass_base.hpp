@@ -65,6 +65,8 @@ public:
 	* Public member functions to implement.
 	*/
 
+	OptClass_uint64 ClassTypeId() override;
+
 };
 
 } // namespace Impl

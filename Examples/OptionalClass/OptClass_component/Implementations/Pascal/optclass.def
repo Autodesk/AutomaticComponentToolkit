@@ -8,3 +8,4 @@ optclass_createinstancewithname
 optclass_findinstancea
 optclass_findinstanceb
 optclass_useinstancemaybe
+optclass_base_classtypeid

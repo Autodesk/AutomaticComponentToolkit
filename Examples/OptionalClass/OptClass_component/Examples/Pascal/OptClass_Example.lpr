@@ -39,12 +39,12 @@ var
   AOptClassWrapper: TOptClassWrapper;
   AMajor, AMinor, AMicro: Cardinal;
   AVersionString: string;
-  ALibPath: string;
   ABaseA, ABaseB: TOptClassBase;
 begin
   writeln('loading DLL');
-  ALibPath := 'D:/PUBLIC/AutomaticComponentToolkit/Examples/OptionalClass/OptClass_component/Implementations/Cpp/build/Debug/'; // TODO add the location of the shared library binary here
-  AOptClassWrapper := TOptClassWrapper.Create(ALibPath + '/' + 'optclass.dll'); // TODO add the extension of the shared library file here
+  ABaseA := nil;
+  ABaseB := nil;
+  AOptClassWrapper := TOptClassWrapper.Create(ParamStr(1));
   try
     writeln('loading DLL Done');
     AOptClassWrapper.GetVersion(AMajor, AMinor, AMicro);
@@ -54,24 +54,21 @@ begin
     AOptClassWrapper.CreateInstanceWithName('A');
     ABaseA := AOptClassWrapper.FindInstanceA('A');
     if not assigned(ABaseA) then begin
-      WriteLn('Error: Expected to find Instance "A".');
-      exit;
+      raise Exception.Create('Expected to find Instance "A".');
     end;
     AOptClassWrapper.FindInstanceB('DoesNotExist', ABaseB);
     if assigned(ABaseB) then begin
-      WriteLn('Error: Did not expect to find Instance "DoesNotExist".');
-      exit;
+      raise Exception.Create('Did not expect to find Instance "DoesNotExist".');
     end;
     if not AOptClassWrapper.UseInstanceMaybe(ABaseA) then begin
-      WriteLn('Error: Expected to use Instance "A".');
-      exit;
+      raise Exception.Create('Expected to use Instance "A".');
     end;
      if AOptClassWrapper.UseInstanceMaybe(ABaseB) then begin
-      WriteLn('Error: Expected to not use Instance "DoesNotExist".');
-      exit;
+      raise Exception.Create('Expected to not use Instance "DoesNotExist".');
     end;
     WriteLn('Passed');
   finally
+    FreeAndNil(ABaseA);
     FreeAndNil(AOptClassWrapper);
   end;
 end;
@@ -81,8 +78,10 @@ begin
   try
     TestOptClass();
   except
-    On E: Exception do
+    On E: Exception do begin
       writeln('Fatal error: ', E.Message);
+      ExitCode := 1;
+    end;
   end;
   Terminate
 end;
