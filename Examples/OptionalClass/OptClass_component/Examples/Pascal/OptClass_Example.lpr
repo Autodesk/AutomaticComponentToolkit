@@ -13,6 +13,7 @@ Interface version: 1.0.0
 *)
 
 program OptClassPascalTest;
+{$mode objfpc}{$H+}
 
 uses
   {$IFDEF UNIX}{$IFDEF UseCThreads}
