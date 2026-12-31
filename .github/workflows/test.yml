@@ -1,0 +1,51 @@
+on: [push, pull_request]
+name: Test
+permissions:
+  contents: read
+jobs:
+  unit-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5.0.2
+        with:
+          go-version: '1.23.2'
+          cache: false
+      # The repository has no go.mod, and go vet reports problems in existing code
+      - run: go test -vet=off -v .
+        working-directory: ./Source
+        env:
+          GO111MODULE: 'off'
+  # Generates the bindings of a large interface that is used in production
+  lib3mf:
+    runs-on: ubuntu-latest
+    env:
+      LIB3MF_COMMIT: 89cf743b9f433474d65dd8dc8d206533eb4b4335
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5.0.2
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Build ACT
+        run: ./build.sh
+        working-directory: ./Build
+      - name: Download the IDL of lib3mf
+        run: |
+          mkdir lib3mf
+          curl --fail --silent --show-error --location --retry 3 --output lib3mf/lib3mf.xml \
+            "https://raw.githubusercontent.com/3MFConsortium/lib3mf/$LIB3MF_COMMIT/AutomaticComponentToolkit/lib3mf.xml"
+      - name: Generate the bindings
+        run: ../act.linux64 lib3mf.xml
+        working-directory: ./lib3mf
+      - name: Compile the C, C++ and Python bindings
+        run: |
+          gcc -fsyntax-only -x c Bindings/C/lib3mf.h
+          g++ -std=c++11 -fsyntax-only -x c++ Bindings/Cpp/lib3mf_implicit.hpp
+          g++ -std=c++11 -fsyntax-only -x c++ Bindings/CppDynamic/lib3mf_dynamic.hpp
+          python3 -m py_compile Bindings/Python/Lib3MF.py
+        working-directory: ./lib3mf/Lib3MF_component
