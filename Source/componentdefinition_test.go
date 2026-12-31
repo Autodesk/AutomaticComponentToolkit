@@ -136,3 +136,36 @@ func TestCheckFunctionTypesValidatesParamDescriptions(t *testing.T) {
 		})
 	}
 }
+
+// Parameter descriptions are only written into comments, so every text that cannot end a comment is valid
+func TestParameterDescriptions(t *testing.T) {
+	tests := []struct {
+		description string
+		valid       bool
+	}{
+		{"", true},
+		{"values in the interval [0,1] are progress; < 0 mean no progress update", true},
+		{" returns the mesh object", true},
+		{"4x4 Matrix", true},
+		{"a \"quoted\" name, {braces} and \u00b5m", true},
+		{"x */ int injected = 1; /* y", false},
+		{"x *) begin end; (* y", false},
+		{"x\nint injected = 1;", false},
+		{"x \\u002a/ class Evil {} /\\u002a", false},
+		{"x ends with a backslash \\", false},
+	}
+	for _, test := range tests {
+		params := []ComponentDefinitionParam{{ParamName: "Value", ParamType: "uint32", ParamPass: "in", ParamDescription: test.description}}
+		var component ComponentDefinition
+		err := component.checkMethod(ComponentDefinitionMethod{MethodName: "SetValue", MethodDescription: "Sets a value", Params: params}, "Variable")
+		if (err == nil) != test.valid {
+			t.Errorf("checkMethod with description %q returned %v", test.description, err)
+		}
+		component.NameMapsLookup.functionTypeMap = make(map[string]bool)
+		component.Functions = []ComponentDefinitionFunctionType{{FunctionName: "ValueCallback", FunctionDescription: "Gets a value", Params: params}}
+		err = component.checkFunctionTypes()
+		if (err == nil) != test.valid {
+			t.Errorf("checkFunctionTypes with description %q returned %v", test.description, err)
+		}
+	}
+}
