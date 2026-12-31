@@ -26,7 +26,12 @@ IDL rules found while writing it: descriptions must start with a letter, and glo
 | Binding | Status |
 |---|---|
 | WASM | `KitchenSink_component/Examples/WASM/KitchenSink_Test.mjs`, built and run by `buildExample.py` (needs Emscripten and node) |
+| Go | `KitchenSink_component/Examples/Go`, built and run by its `build.sh` |
+| Python | `KitchenSink_component/Examples/Python`, built and run by its `build.sh` |
+| Node | `KitchenSink_component/Examples/NodeJS`, built and run by its `build.sh` (needs the headers of Node.js) |
+| CSharp | `KitchenSink_component/Examples/CSharp`, built and run by its `build.sh` (needs .NET 6) |
+| Java | `KitchenSink_component/Examples/Java9`, built and run by its `build.sh` (downloads JNA) |
 | Cpp, CppDynamic, CDynamic | generated, no test yet |
-| Others | add the binding to `KitchenSink.xml` and a test next to it |
+| Others | add the binding to `KitchenSink.xml` and a test in `KitchenSink_component/Examples`; `build.sh` runs every `build.sh` in there |
 
 The C++ implementation under `KitchenSink_component/Implementations/Cpp` is hand-completed, so regenerating does not overwrite it. When you add a method to `KitchenSink.xml`, add it to the stub by hand. Constructs that a binding does not support yet are listed as known gaps in its test and reported without failing the run. The WASM test has none at the moment.

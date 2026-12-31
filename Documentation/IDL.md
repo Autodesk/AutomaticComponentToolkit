@@ -390,7 +390,7 @@ A _signed_ integer vaules ranging from -2<sup>7</sup> - 2<sup>7</sup>-1, -2<sup>
 - `struct`: see [13. Struct](#14-struct)
 - `enum`: see [11. Enum](#12-enum)
 - `basicarray`: an array of [ST\_ScalarTypes](#18-2-scalartype)
-- `enumarray`: an array of [enums](#12-enum)
+- `enumarray`: an array of [enums](#12-enum). No binding supports it yet; use a `basicarray` of class `int32` instead.
 - `structarray`: an array of [structs](#14-struct)
 - `functiontype`: see [9. Function Type](#10-function-type)
 - `class`: the identifier (address, unique identifier, hash, ...) of a class instance [class instance](#9-class)
