@@ -27,8 +27,9 @@ func main() {
 	fmt.Println("Start")
 	wrapper, err := libprimes.LoadLibrary(os.Args[1:][0])
 	if err != nil {
-		fmt.Println(err)
+		log.Fatal(err)
 	}
+	defer wrapper.Unload()
 	nMajor, nMinor, nMicro, err := wrapper.GetVersion()
 	if err != nil {
 		log.Fatal(err)

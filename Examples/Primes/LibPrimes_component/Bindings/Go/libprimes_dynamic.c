@@ -245,11 +245,12 @@ LibPrimesHandle loadLibPrimesLibrary (const char * pFileName)
 
 		return (LibPrimesHandle) pWrapperTable;
 	}
+	return 0;
 }
 
 void unloadLibPrimesLibrary (LibPrimesHandle nLibraryHandle)
 {
-	sLibPrimesDynamicWrapperTable * pWrapperTable = (sLibPrimesDynamicWrapperTable *) malloc (sizeof (sLibPrimesDynamicWrapperTable));
+	sLibPrimesDynamicWrapperTable * pWrapperTable = (sLibPrimesDynamicWrapperTable *) nLibraryHandle;
 	if (pWrapperTable != NULL) {
 		ReleaseLibPrimesWrapperTable (pWrapperTable);
 		free (pWrapperTable);
