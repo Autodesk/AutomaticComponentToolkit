@@ -941,7 +941,12 @@ func buildOutCacheTemplateParameters (method ComponentDefinitionMethod, NameSpac
 		
 			cppParamType := getCppParamType(param, NameSpace, true);
 			if param.ParamType == "class" || param.ParamType == "optionalclass" {
-				cppParamType = fmt.Sprintf("I%s%s*", ClassIdentifier, param.ParamClass)
+				if param.ParamPass == "return" {
+					// the wrapper keeps returned instances in a variable of the base class type
+					cppParamType = fmt.Sprintf("I%s%s*", ClassIdentifier, BaseClassName)
+				} else {
+					cppParamType = fmt.Sprintf("I%s%s*", ClassIdentifier, param.ParamClass)
+				}
 			}
 			result += cppParamType;
 		}
