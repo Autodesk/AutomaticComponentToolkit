@@ -34,6 +34,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 package main
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"encoding/binary"
 	"encoding/xml"
@@ -317,6 +318,44 @@ func (param *ComponentDefinitionParam) Normalize() {
 	}
 }
 
+// foreignAttributeFilter is an xml.TokenReader that removes the attributes of foreign XML namespaces.
+// encoding/xml matches attributes by their local name only, so that for example ns:name="..." would overwrite name="...".
+type foreignAttributeFilter struct {
+	decoder *xml.Decoder
+	rootFound bool
+	rootNameSpace string
+}
+
+// Token returns the next token without its foreign attributes
+func (filter *foreignAttributeFilter) Token() (xml.Token, error) {
+	token, err := filter.decoder.Token()
+	element, isStartElement := token.(xml.StartElement)
+	if !isStartElement {
+		return token, err
+	}
+
+	if !filter.rootFound {
+		filter.rootFound = true
+		filter.rootNameSpace = element.Name.Space
+	}
+
+	attributes := make([]xml.Attr, 0, len(element.Attr))
+	for _, attribute := range element.Attr {
+		nameSpace := attribute.Name.Space
+		if nameSpace == "" || nameSpace == "xmlns" || nameSpace == filter.rootNameSpace {
+			attributes = append(attributes, attribute)
+		}
+	}
+	element.Attr = attributes
+	return element, err
+}
+
+// unmarshalIDL parses the content of an IDL file and ignores all attributes that belong to a foreign XML namespace
+func unmarshalIDL(content []byte, component *ComponentDefinition) error {
+	filter := &foreignAttributeFilter{decoder: xml.NewDecoder(bytes.NewReader(content))}
+	return xml.NewTokenDecoder(filter).Decode(component)
+}
+
 // ReadComponentDefinition reads a ComponentDefinition from a file
 func ReadComponentDefinition(FileName string, ACTVersion string) (ComponentDefinition, error) {
 	var component ComponentDefinition
@@ -345,7 +384,7 @@ func ReadComponentDefinition(FileName string, ACTVersion string) (ComponentDefin
 	}
 
 	component.ACTVersion = ACTVersion
-	err = xml.Unmarshal(bytes, &component)
+	err = unmarshalIDL(bytes, &component)
 	if err != nil {
 		return component, err
 	}
