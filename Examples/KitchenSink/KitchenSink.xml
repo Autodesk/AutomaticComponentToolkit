@@ -20,6 +20,7 @@
 	<bindings>
 		<binding language="Cpp" indentation="tabs" />
 		<binding language="CppDynamic" indentation="tabs" />
+		<binding language="Python" indentation="tabs" />
 		<binding language="CDynamic" indentation="tabs" />
 		<binding language="WASM" indentation="tabs" />
 	</bindings>

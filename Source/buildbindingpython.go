@@ -319,7 +319,7 @@ func buildDynamicPythonImplementation(componentdefinition ComponentDefinition, w
 				if (err != nil) {
 					return err
 				}
-				arguments = arguments + cParams[0].ParamType
+				arguments = arguments + strings.Join(getPythonCallbackArgumentTypes(param, cParams), ", ")
 			}
 			w.Writeln("%s = ctypes.CFUNCTYPE(%s)", _func.FunctionName, arguments)
 		}
@@ -663,6 +663,23 @@ func getCTypesParameterTypeName(ParamTypeName string, NameSpace string, ParamCla
 	return CTypesParamTypeName, nil;
 }
 
+// getPythonCallbackArgumentTypes returns the ctypes types of all C arguments that a parameter of a function type has.
+func getPythonCallbackArgumentTypes(param ComponentDefinitionParam, cParams []ctypesParameter) []string {
+	argumentTypes := make([]string, len(cParams))
+	for i, cParam := range cParams {
+		argumentTypes[i] = cParam.ParamType
+	}
+	if param.ParamType == "enum" && param.ParamPass == "in" {
+		// ctypes only converts simple types when C calls Python, not the enum classes
+		argumentTypes[0] = "ctypes.c_int32"
+	}
+	if param.ParamType == "string" && param.ParamPass != "in" {
+		// c_char_p would arrive as an immutable copy, but the callback has to write into the buffer
+		argumentTypes[2] = "ctypes.POINTER(ctypes.c_char)"
+	}
+	return argumentTypes
+}
+
 type ctypesParameter struct {
 	ParamType string
 	ParamCallType string
@@ -993,7 +1010,7 @@ func writeMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace s
 				
 				preCallLines = append(preCallLines, fmt.Sprintf("%s = %s(len(%s) if %s else 0)", cParams[0].ParamName, cParams[0].ParamCallType, param.ParamName, param.ParamName))
 				preCallLines = append(preCallLines, fmt.Sprintf("%s = %s(0)", cParams[1].ParamName, cParams[1].ParamCallType))
-				preCallLines = append(preCallLines, fmt.Sprintf("%s = (%s*(len(%s) if %s else 0))(*%s if %s else [])", cParams[2].ParamName, cParams[2].ParamCallType, param.ParamName, param.ParamName, param.ParamName, param.ParamName))
+				preCallLines = append(preCallLines, fmt.Sprintf("%s = (%s*len(%s))(*%s) if %s else None", cParams[2].ParamName, cParams[2].ParamCallType, param.ParamName, param.ParamName, param.ParamName))
 
 				cCheckArguments = cCheckArguments + cParams[0].ParamName + ", " + cParams[1].ParamName + ", " + cParams[2].ParamName
 				checkCallLines = append(checkCallLines, fmt.Sprintf("%s = %s(%s.value)", cParams[0].ParamName, cParams[0].ParamCallType, cParams[1].ParamName))
@@ -1014,7 +1031,7 @@ func writeMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace s
 				
 				preCallLines = append(preCallLines, fmt.Sprintf("%s = %s(len(%s) if %s else 0)", cParams[0].ParamName, cParams[0].ParamCallType, param.ParamName, param.ParamName))
 				preCallLines = append(preCallLines, fmt.Sprintf("%s = %s(0)", cParams[1].ParamName, cParams[1].ParamCallType))
-				preCallLines = append(preCallLines, fmt.Sprintf("%s = (%s*(len(%s) if %s else 0))(*%s if %s else [])", cParams[2].ParamName, cParams[2].ParamCallType, param.ParamName, param.ParamName, param.ParamName, param.ParamName))
+				preCallLines = append(preCallLines, fmt.Sprintf("%s = (%s*len(%s))(*%s) if %s else None", cParams[2].ParamName, cParams[2].ParamCallType, param.ParamName, param.ParamName, param.ParamName))
 
 				cCheckArguments = cCheckArguments + cParams[0].ParamName + ", " + cParams[1].ParamName + ", " + cParams[2].ParamName
 				checkCallLines = append(checkCallLines, fmt.Sprintf("%s = %s(%s.value)", cParams[0].ParamName, cParams[0].ParamCallType, cParams[1].ParamName))
@@ -1130,7 +1147,7 @@ func writeMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace s
 				}
 				preCallLines = append(preCallLines, fmt.Sprintf("%s = %s(0)", cParams[0].ParamName, cParams[0].ParamCallType))
 				preCallLines = append(preCallLines, fmt.Sprintf("%s = %s(0)", cParams[1].ParamName, cParams[1].ParamCallType))
-				preCallLines = append(preCallLines, fmt.Sprintf("%s = (%s*0)()", cParams[2].ParamName, cParams[2].ParamCallType))
+				preCallLines = append(preCallLines, fmt.Sprintf("%s = None", cParams[2].ParamName))
 
 				cCheckArguments = cCheckArguments + cParams[0].ParamName + ", " + cParams[1].ParamName + ", " + cParams[2].ParamName
 				checkCallLines = append(checkCallLines, fmt.Sprintf("%s = %s(%s.value)", cParams[0].ParamName, cParams[0].ParamCallType, cParams[1].ParamName))
@@ -1146,7 +1163,7 @@ func writeMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace s
 				}
 				preCallLines = append(preCallLines, fmt.Sprintf("%s = %s(0)", cParams[0].ParamName, cParams[0].ParamCallType))
 				preCallLines = append(preCallLines, fmt.Sprintf("%s = %s(0)", cParams[1].ParamName, cParams[1].ParamCallType))
-				preCallLines = append(preCallLines, fmt.Sprintf("%s = (%s*0)()", cParams[2].ParamName, cParams[2].ParamCallType))
+				preCallLines = append(preCallLines, fmt.Sprintf("%s = None", cParams[2].ParamName))
 
 				cCheckArguments = cCheckArguments + cParams[0].ParamName + ", " + cParams[1].ParamName + ", " + cParams[2].ParamName
 				checkCallLines = append(checkCallLines, fmt.Sprintf("%s = %s(%s.value)", cParams[0].ParamName, cParams[0].ParamCallType, cParams[1].ParamName))
@@ -1248,6 +1265,8 @@ func writeMethod(method ComponentDefinitionMethod, w LanguageWriter, NameSpace s
 			case "functiontype":
 				{
 				inParamsSig = append(inParamsSig, param.ParamName+"Func")
+				preCallLines = append(preCallLines, fmt.Sprintf("if %sFunc is None:", param.ParamName))
+				preCallLines = append(preCallLines, fmt.Sprintf("  %sFunc = %s()", param.ParamName, cParams[0].ParamCallType))
 				cArguments = cArguments + param.ParamName + "Func"
 				cCheckArguments = cCheckArguments  + param.ParamName + "Func"
 			}
