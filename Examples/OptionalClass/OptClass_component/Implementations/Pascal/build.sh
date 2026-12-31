@@ -8,4 +8,5 @@ source ../../../../../Build/build.inc
 echo "Build Pascal implementation"
 [ -d build ] && rm -rf build
 mkdir build
-fpc -Fu../../Bindings/Pascal -FuInterfaces -FuStub -FU./build -o./build/optclass$OSLIBEXT Interfaces/optclass.lpr
+# -Cg: a shared library with global variables needs position-independent code
+fpc -Cg -Fu../../Bindings/Pascal -FuInterfaces -FuStub -FU./build -o./build/optclass$OSLIBEXT Interfaces/optclass.lpr
