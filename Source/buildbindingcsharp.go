@@ -165,7 +165,7 @@ func getCSharpParameterType(ParamTypeName string, NameSpace string, ParamClass s
 		if isPlain {
 			CSharpParamTypeName = "Int32"
 		} else {
-			CSharpParamTypeName = "e" + ParamClass
+			CSharpParamTypeName = getCSharpTypeName("e", ParamClass)
 		}
 
 	case "functiontype":
@@ -173,9 +173,9 @@ func getCSharpParameterType(ParamTypeName string, NameSpace string, ParamClass s
 
 	case "struct":
 		if isPlain {
-			CSharpParamTypeName = "Internal" + ParamClass
+			CSharpParamTypeName = getCSharpInternalStructName(ParamClass)
 		} else {
-			CSharpParamTypeName = "s" + ParamClass
+			CSharpParamTypeName = getCSharpTypeName("s", ParamClass)
 		}
 
 	case "basicarray":
@@ -197,7 +197,7 @@ func getCSharpParameterType(ParamTypeName string, NameSpace string, ParamClass s
 			CSharpParamTypeName = fmt.Sprintf("IntPtr")
 		} else {
 
-			CSharpParamTypeName = "s" + ParamClass + "[]"
+			CSharpParamTypeName = getCSharpTypeName("s", ParamClass) + "[]"
 
 		}
 
@@ -205,12 +205,7 @@ func getCSharpParameterType(ParamTypeName string, NameSpace string, ParamClass s
 		if isPlain {
 			CSharpParamTypeName = "IntPtr"
 		} else {
-			paramNameSpace, _, _ := decomposeParamClassName(ParamClass)
-			if len(paramNameSpace) > 0 {
-				CSharpParamTypeName = "IntPtr"
-			} else {
-				CSharpParamTypeName = "C" + ParamClass
-			}
+			CSharpParamTypeName = getCSharpTypeName("C", ParamClass)
 		}
 
 	default:
@@ -340,6 +335,14 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 
 		callFunctionParameter := ""
 		initCallParameter := ""
+		internalWrapper := getCSharpInternalWrapperName(param.ParamClass, NameSpace)
+		_, structName, _ := decomposeParamClassName(param.ParamClass)
+		internalStruct := getCSharpInternalStructName(param.ParamClass)
+		if !strings.Contains(internalStruct, ".") {
+			internalStruct = "Internal." + internalStruct
+		}
+		structToInternal := internalWrapper + ".convertStructToInternal_" + structName
+		internalToStruct := internalWrapper + ".convertInternalToStruct_" + structName
 
 		switch param.ParamPass {
 		case "in":
@@ -376,7 +379,7 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 				initCallParameter = callFunctionParameter
 
 			case "struct":
-				defineCommands = append(defineCommands, fmt.Sprintf("  Internal.Internal%s int%s = Internal.%sWrapper.convertStructToInternal_%s (A%s);", param.ParamClass, param.ParamName, NameSpace, param.ParamClass, param.ParamName))
+				defineCommands = append(defineCommands, fmt.Sprintf("  %s int%s = %s (A%s);", internalStruct, param.ParamName, structToInternal, param.ParamName))
 				callFunctionParameter = "ref int" + param.ParamName
 				initCallParameter = callFunctionParameter
 
@@ -391,9 +394,9 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 
 			case "structarray":
 
-				defineCommands = append(defineCommands, fmt.Sprintf("  Internal.Internal%s[] intdata%s = new Internal.Internal%s[A%s.Length];", param.ParamClass, param.ParamName, param.ParamClass, param.ParamName))
+				defineCommands = append(defineCommands, fmt.Sprintf("  %s[] intdata%s = new %s[A%s.Length];", internalStruct, param.ParamName, internalStruct, param.ParamName))
 				defineCommands = append(defineCommands, fmt.Sprintf("  for (int index = 0; index < A%s.Length; index++)", param.ParamName))
-				defineCommands = append(defineCommands, fmt.Sprintf("    intdata%s[index] = Internal.%sWrapper.convertStructToInternal_%s(A%s[index]);", param.ParamName, NameSpace, param.ParamClass, param.ParamName))
+				defineCommands = append(defineCommands, fmt.Sprintf("    intdata%s[index] = %s(A%s[index]);", param.ParamName, structToInternal, param.ParamName))
 
 				defineCommands = append(defineCommands, fmt.Sprintf("  GCHandle data%s = GCHandle.Alloc(intdata%s, GCHandleType.Pinned);", param.ParamName, param.ParamName))
 
@@ -407,14 +410,10 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 				initCallParameter = callFunctionParameter
 
 			case "class", "optionalclass":
-				if ParamTypeName == "IntPtr" {
-					callFunctionParameter = "A" + param.ParamName
-				} else {
-					defineCommands = append(defineCommands, fmt.Sprintf("  IntPtr A%sHandle = IntPtr.Zero;", param.ParamName))
-					defineCommands = append(defineCommands, fmt.Sprintf("  if (A%s != null)", param.ParamName))
-					defineCommands = append(defineCommands, fmt.Sprintf("    A%sHandle = A%s.GetHandle();", param.ParamName, param.ParamName))
-					callFunctionParameter = "A" + param.ParamName + "Handle"
-				}
+				defineCommands = append(defineCommands, fmt.Sprintf("  IntPtr A%sHandle = IntPtr.Zero;", param.ParamName))
+				defineCommands = append(defineCommands, fmt.Sprintf("  if (A%s != null)", param.ParamName))
+				defineCommands = append(defineCommands, fmt.Sprintf("    A%sHandle = A%s.GetHandle();", param.ParamName, param.ParamName))
+				callFunctionParameter = "A" + param.ParamName + "Handle"
 
 				initCallParameter = callFunctionParameter
 
@@ -466,7 +465,7 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 				defineCommands = append(defineCommands, fmt.Sprintf("  Int32 result%s = 0;", param.ParamName))
 				callFunctionParameter = "out result" + param.ParamName
 				initCallParameter = callFunctionParameter
-				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = (e%s) (result%s);", param.ParamName, param.ParamClass, param.ParamName))
+				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = (%s) (result%s);", param.ParamName, ParamTypeName, param.ParamName))
 
 			case "bool":
 				defineCommands = append(defineCommands, fmt.Sprintf("  Byte result%s = 0;", param.ParamName))
@@ -475,10 +474,10 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = (result%s != 0);", param.ParamName, param.ParamName))
 
 			case "struct":
-				defineCommands = append(defineCommands, fmt.Sprintf("  Internal.Internal%s intresult%s;", param.ParamClass, param.ParamName))
+				defineCommands = append(defineCommands, fmt.Sprintf("  %s intresult%s;", internalStruct, param.ParamName))
 				callFunctionParameter = "out intresult" + param.ParamName
 				initCallParameter = callFunctionParameter
-				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = Internal.%sWrapper.convertInternalToStruct_%s (intresult%s);", param.ParamName, NameSpace, param.ParamClass, param.ParamName))
+				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = %s (intresult%s);", param.ParamName, internalToStruct, param.ParamName))
 
 			case "basicarray":
 
@@ -510,16 +509,16 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 				initCallParameter = fmt.Sprintf("size%s, out needed%s, IntPtr.Zero", param.ParamName, param.ParamName)
 
 				postInitCommands = append(postInitCommands, fmt.Sprintf("  size%s = needed%s;", param.ParamName, param.ParamName))
-				postInitCommands = append(postInitCommands, fmt.Sprintf("  var array%s = new Internal.Internal%s[size%s];", param.ParamName, param.ParamClass, param.ParamName))
+				postInitCommands = append(postInitCommands, fmt.Sprintf("  var array%s = new %s[size%s];", param.ParamName, internalStruct, param.ParamName))
 				postInitCommands = append(postInitCommands, fmt.Sprintf("  GCHandle data%s = GCHandle.Alloc(array%s, GCHandleType.Pinned);", param.ParamName, param.ParamName))
 
 				callFunctionParameter = fmt.Sprintf("size%s, out needed%s, data%s.AddrOfPinnedObject()", param.ParamName, param.ParamName, param.ParamName)
 
 				resultCommands = append(resultCommands, fmt.Sprintf("  data%s.Free();", param.ParamName))
-				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = new s%s[size%s];", param.ParamName, param.ParamClass, param.ParamName))
+				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = new %s[size%s];", param.ParamName, getCSharpTypeName("s", param.ParamClass), param.ParamName))
 
 				resultCommands = append(resultCommands, fmt.Sprintf("  for (int index = 0; index < A%s.Length; index++)", param.ParamName))
-				resultCommands = append(resultCommands, fmt.Sprintf("    A%s[index] = Internal.%sWrapper.convertInternalToStruct_%s(array%s[index]);", param.ParamName, NameSpace, param.ParamClass, param.ParamName))
+				resultCommands = append(resultCommands, fmt.Sprintf("    A%s[index] = %s(array%s[index]);", param.ParamName, internalToStruct, param.ParamName))
 
 				doInitCall = true
 
@@ -527,9 +526,7 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 				defineCommands = append(defineCommands, fmt.Sprintf("  IntPtr new%s = IntPtr.Zero;", param.ParamName))
 				callFunctionParameter = "out new" + param.ParamName
 				initCallParameter = callFunctionParameter
-				// TODO: Using plain NameSpace here for calling PolymorphicFactory is most likely incorrect.
-				//       It should be extracted from param.ClassName.
-				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = Internal.%sWrapper.PolymorphicFactory<C%s>(new%s);", param.ParamName, NameSpace, param.ParamClass, param.ParamName))
+				resultCommands = append(resultCommands, fmt.Sprintf("  A%s = %s;", param.ParamName, getCSharpInstanceExpression(param, NameSpace, "new"+param.ParamName)))
 
 			default:
 				return fmt.Errorf("invalid method parameter type \"%s\" for %s.%s (%s)", param.ParamType, ClassName, method.MethodName, param.ParamName)
@@ -567,7 +564,7 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 				defineCommands = append(defineCommands, fmt.Sprintf("  Int32 result%s = 0;", param.ParamName))
 				callFunctionParameter = "out result" + param.ParamName
 				initCallParameter = callFunctionParameter
-				returnCodeLines = append(returnCodeLines, fmt.Sprintf("  return (e%s) (result%s);", param.ParamClass, param.ParamName))
+				returnCodeLines = append(returnCodeLines, fmt.Sprintf("  return (%s) (result%s);", ParamTypeName, param.ParamName))
 
 			case "bool":
 				defineCommands = append(defineCommands, fmt.Sprintf("  Byte result%s = 0;", param.ParamName))
@@ -576,22 +573,16 @@ func writeCSharpClassMethodImplementation(method ComponentDefinitionMethod, w La
 				returnCodeLines = append(returnCodeLines, fmt.Sprintf("  return (result%s != 0);", param.ParamName))
 
 			case "struct":
-				defineCommands = append(defineCommands, fmt.Sprintf("  Internal.Internal%s intresult%s;", param.ParamClass, param.ParamName))
+				defineCommands = append(defineCommands, fmt.Sprintf("  %s intresult%s;", internalStruct, param.ParamName))
 				callFunctionParameter = "out intresult" + param.ParamName
 				initCallParameter = callFunctionParameter
-				returnCodeLines = append(returnCodeLines, fmt.Sprintf("  return Internal.%sWrapper.convertInternalToStruct_%s (intresult%s);", NameSpace, param.ParamClass, param.ParamName))
+				returnCodeLines = append(returnCodeLines, fmt.Sprintf("  return %s (intresult%s);", internalToStruct, param.ParamName))
 
 			case "class", "optionalclass":
 				defineCommands = append(defineCommands, fmt.Sprintf("  IntPtr new%s = IntPtr.Zero;", param.ParamName))
 				callFunctionParameter = "out new" + param.ParamName
 				initCallParameter = callFunctionParameter
-				if ParamTypeName == "IntPtr" {
-					returnCodeLines = append(returnCodeLines, fmt.Sprintf("  return new%s;", param.ParamName))
-				} else {
-					// TODO: Using plain NameSpace here for calling PolymorphicFactory is most likely incorrect.
-					//       It should be extracted from param.ClassName.
-					returnCodeLines = append(returnCodeLines, fmt.Sprintf("  return Internal.%sWrapper.PolymorphicFactory<%s>(new%s);", NameSpace, ParamTypeName, param.ParamName))
-				}
+				returnCodeLines = append(returnCodeLines, fmt.Sprintf("  return %s;", getCSharpInstanceExpression(param, NameSpace, "new"+param.ParamName)))
 
 			default:
 				return fmt.Errorf("invalid method parameter type \"%s\" for %s.%s (%s)", param.ParamType, ClassName, method.MethodName, param.ParamName)
@@ -827,6 +818,10 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 		w.Writeln("")
 	}
 
+	if err := writeCSharpDelegates(component, w); err != nil {
+		return err
+	}
+
 	w.Writeln("")
 
 	w.Writeln("  namespace Internal {")
@@ -983,14 +978,14 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 					w.Writeln("        for (int colIndex = 0; colIndex < %d; colIndex++) {", element.Columns)
 					w.Writeln("          %s.%s[colIndex] = new %s[%d];", structinfo.Name, element.Name, paramType, element.Rows)
 					w.Writeln("          for (int rowIndex = 0; rowIndex < %d; rowIndex++) {", element.Rows)
-					w.Writeln("            %s.%s[colIndex][rowIndex] = %sint%s.%s%s[colIndex * %d + rowIndex];", structinfo.Name, element.Name, castPrefix, structinfo.Name, element.Name, castSuffix, element.Rows)
+					w.Writeln("            %s.%s[colIndex][rowIndex] = %sint%s.%s[colIndex * %d + rowIndex]%s;", structinfo.Name, element.Name, castPrefix, structinfo.Name, element.Name, element.Rows, castSuffix)
 					w.Writeln("          }")
 					w.Writeln("        }")
 					w.Writeln("")
 				} else {
 					w.Writeln("        %s.%s = new %s[%d];", structinfo.Name, element.Name, paramType, element.Rows)
 					w.Writeln("        for (int rowIndex = 0; rowIndex < %d; rowIndex++) {", element.Rows)
-					w.Writeln("          %s.%s[rowIndex] = %sint%s.%s%s[rowIndex];", structinfo.Name, element.Name, castPrefix, structinfo.Name, element.Name, castSuffix)
+					w.Writeln("          %s.%s[rowIndex] = %sint%s.%s[rowIndex]%s;", structinfo.Name, element.Name, castPrefix, structinfo.Name, element.Name, castSuffix)
 					w.Writeln("        }")
 					w.Writeln("")
 				}
@@ -1014,7 +1009,8 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 			castSuffix := ""
 			switch element.Type {
 			case "bool":
-				castSuffix = " (byte)"
+				castPrefix = "(Byte) ("
+				castSuffix = " ? 1 : 0)"
 			case "enum":
 				castPrefix = fmt.Sprintf("(Int32) ")
 			}
@@ -1029,7 +1025,7 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 					w.Writeln("")
 				} else {
 					w.Writeln("        for (int rowIndex = 0; rowIndex < %d; rowIndex++) {", element.Rows)
-					w.Writeln("          int%s.%s[rowIndex] = %s%s.%s%s[rowIndex];", structinfo.Name, element.Name, castPrefix, structinfo.Name, element.Name, castSuffix)
+					w.Writeln("          int%s.%s[rowIndex] = %s%s.%s[rowIndex]%s;", structinfo.Name, element.Name, castPrefix, structinfo.Name, element.Name, castSuffix)
 					w.Writeln("        }")
 					w.Writeln("")
 				}
@@ -1042,6 +1038,10 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 		w.Writeln("        return int%s;", structinfo.Name)
 		w.Writeln("      }")
 		w.Writeln("")
+	}
+
+	if err := writeCSharpCallbacks(component, w); err != nil {
+		return err
 	}
 
 	w.Writeln("      public static void ThrowError(IntPtr Handle, Int32 errorCode)")
@@ -1159,6 +1159,9 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 
 			w.Writeln("    protected void CheckError (Int32 errorCode)")
 			w.Writeln("    {")
+			if len(component.Functions) > 0 {
+				w.Writeln("      Internal.%sWrapper.ThrowCallbackException ();", NameSpace)
+			}
 			w.Writeln("      if (errorCode != 0) {")
 			w.Writeln("        Internal.%sWrapper.ThrowError (Handle, errorCode);", NameSpace)
 			w.Writeln("      }")
@@ -1170,6 +1173,7 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 			w.Writeln("      return Handle;")
 			w.Writeln("    }")
 			w.Writeln("")
+			writeCSharpClearCallbacks(component, w, "", "Handle")
 
 		} else {
 			w.Writeln("    public C%s (IntPtr NewHandle) : base (NewHandle)", class.ClassName)
@@ -1189,10 +1193,15 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 			w.Writeln("    public %s %s (%s)", returnType, method.MethodName, parameters)
 			w.Writeln("    {")
 
-			writeCSharpClassMethodImplementation(method, w, NameSpace, class.ClassName, false, "    ")
+			if err := writeCSharpClassMethodImplementation(method, w, NameSpace, class.ClassName, false, "    "); err != nil {
+				return err
+			}
 
 			w.Writeln("    }")
 			w.Writeln("")
+			if err := writeCSharpCallbackOverload(component, method, w, "", "Handle"); err != nil {
+				return err
+			}
 		}
 
 		w.Writeln("  }")
@@ -1204,6 +1213,9 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 
 	w.Writeln("    private static void CheckError (Int32 errorCode)")
 	w.Writeln("    {")
+	if len(component.Functions) > 0 {
+		w.Writeln("      Internal.%sWrapper.ThrowCallbackException ();", NameSpace)
+	}
 	w.Writeln("      if (errorCode != 0) {")
 	w.Writeln("        Internal.%sWrapper.ThrowError (IntPtr.Zero, errorCode);", NameSpace)
 	w.Writeln("      }")
@@ -1221,25 +1233,434 @@ func buildBindingCSharpImplementation(component ComponentDefinition, w LanguageW
 		w.Writeln("    public static %s %s (%s)", returnType, method.MethodName, parameters)
 		w.Writeln("    {")
 
-		isSpecialFunction, err := CheckHeaderSpecialFunction(method, global)
-		if err != nil {
+		if err := writeCSharpClassMethodImplementation(method, w, NameSpace, "Wrapper", true, "    "); err != nil {
 			return err
-		}
-		if isSpecialFunction == eSpecialMethodInjection {
-			w.Writeln("    throw new Exception(\"Component injection is not supported in CSharp.\");")
-		} else {
-			writeCSharpClassMethodImplementation(method, w, NameSpace, "Wrapper", true, "    ")
 		}
 
 		w.Writeln("    }")
 		w.Writeln("")
+		if err := writeCSharpCallbackOverload(component, method, w, "static ", "IntPtr.Zero"); err != nil {
+			return err
+		}
 	}
+
+	writeCSharpClearCallbacks(component, w, "static ", "IntPtr.Zero")
 
 	w.Writeln("  }")
 	w.Writeln("")
 
 	w.Writeln("}")
 
+	return nil
+}
+
+// getCSharpTypeName returns the name of a type, which can be a type of an imported component.
+func getCSharpTypeName(prefix string, paramClass string) string {
+	subNameSpace, className, _ := decomposeParamClassName(paramClass)
+	if subNameSpace != "" {
+		return "global::" + subNameSpace + "." + prefix + className
+	}
+	return prefix + className
+}
+
+// getCSharpInternalStructName returns the name of the struct with the memory layout of the library, as seen from the Internal namespace.
+func getCSharpInternalStructName(paramClass string) string {
+	subNameSpace, className, _ := decomposeParamClassName(paramClass)
+	if subNameSpace != "" {
+		return "global::" + subNameSpace + ".Internal.Internal" + className
+	}
+	return "Internal" + className
+}
+
+// getCSharpInternalWrapperName returns the internal wrapper class of the component that defines the type.
+func getCSharpInternalWrapperName(paramClass string, NameSpace string) string {
+	subNameSpace, _, _ := decomposeParamClassName(paramClass)
+	if subNameSpace != "" {
+		return "global::" + subNameSpace + ".Internal." + subNameSpace + "Wrapper"
+	}
+	return "Internal." + NameSpace + "Wrapper"
+}
+
+// getCSharpInstanceExpression returns the expression that creates the object of a returned handle.
+// If an optional class has no instance, the object has a zero handle.
+func getCSharpInstanceExpression(param ComponentDefinitionParam, NameSpace string, handle string) string {
+	return fmt.Sprintf("%s.PolymorphicFactory<%s>(%s)", getCSharpInternalWrapperName(param.ParamClass, NameSpace), getCSharpTypeName("C", param.ParamClass), handle)
+}
+
+// isCSharpFunctionTypeSupported returns whether there is a delegate for the function type.
+func isCSharpFunctionTypeSupported(component ComponentDefinition, functionType ComponentDefinitionFunctionType) bool {
+	returnCount := 0
+	for _, param := range functionType.Params {
+		if param.ParamPass == "return" {
+			returnCount++
+		}
+		switch param.ParamType {
+		case "uint8", "uint16", "uint32", "uint64", "int8", "int16", "int32", "int64", "single", "double", "bool", "pointer", "string", "enum", "struct", "structarray", "basicarray":
+		case "class", "optionalclass":
+			subNameSpace, _, _ := decomposeParamClassName(param.ParamClass)
+			if param.ParamPass != "in" || subNameSpace != "" || component.Global.AcquireMethod == "" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return returnCount <= 1
+}
+
+func findCSharpFunctionType(component ComponentDefinition, name string) (ComponentDefinitionFunctionType, bool) {
+	for _, functionType := range component.Functions {
+		if functionType.FunctionName == name {
+			return functionType, isCSharpFunctionTypeSupported(component, functionType)
+		}
+	}
+	return ComponentDefinitionFunctionType{}, false
+}
+
+func csharpHasMethod(component ComponentDefinition, name string) bool {
+	for _, method := range component.Global.Methods {
+		if method.MethodName == name {
+			return true
+		}
+	}
+	for _, class := range component.Classes {
+		for _, method := range class.Methods {
+			if method.MethodName == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// writeCSharpDelegates writes the public delegate of each function type.
+func writeCSharpDelegates(component ComponentDefinition, w LanguageWriter) error {
+	for _, functionType := range component.Functions {
+		if !isCSharpFunctionTypeSupported(component, functionType) {
+			continue
+		}
+		method := ComponentDefinitionMethod{MethodName: functionType.FunctionName, Params: functionType.Params}
+		parameters, returnType, err := getCSharpClassParameters(method, component.NameSpace, "", true)
+		if err != nil {
+			return err
+		}
+		w.Writeln("  /// <summary>")
+		w.Writeln("  /// %s", sanitizeCSharpXMLComment(functionType.FunctionDescription))
+		w.Writeln("  /// </summary>")
+		w.Writeln("  public delegate %s %s (%s);", returnType, functionType.FunctionName, parameters)
+		w.Writeln("")
+	}
+	return nil
+}
+
+func sanitizeCSharpXMLComment(text string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\r", " ", "\n", " ").Replace(text)
+}
+
+// writeCSharpCallbackOverload writes the overload of a method that takes delegates instead of function pointers.
+func writeCSharpCallbackOverload(component ComponentDefinition, method ComponentDefinitionMethod, w LanguageWriter, modifier string, handle string) error {
+	parameters := []string{}
+	arguments := []string{}
+	pointers := []string{}
+	returnType := "void"
+	for _, param := range method.Params {
+		paramType, err := getCSharpParameterType(param.ParamType, component.NameSpace, param.ParamClass, false)
+		if err != nil {
+			return err
+		}
+		if param.ParamPass == "return" {
+			returnType = paramType
+			continue
+		}
+		name := "A" + param.ParamName
+		if param.ParamPass == "out" {
+			parameters = append(parameters, "out "+paramType+" "+name)
+			arguments = append(arguments, "out "+name)
+			continue
+		}
+		if param.ParamType == "functiontype" {
+			if _, supported := findCSharpFunctionType(component, param.ParamClass); supported {
+				paramType = param.ParamClass
+				pointers = append(pointers, fmt.Sprintf("IntPtr pointer%s = Internal.%sWrapper.GetCallbackPointer (%s, %s);", param.ParamName, component.NameSpace, handle, name))
+				arguments = append(arguments, "pointer"+param.ParamName)
+				parameters = append(parameters, paramType+" "+name)
+				continue
+			}
+		}
+		parameters = append(parameters, paramType+" "+name)
+		arguments = append(arguments, name)
+	}
+	if len(pointers) == 0 {
+		return nil
+	}
+	call := fmt.Sprintf("%s (%s);", method.MethodName, strings.Join(arguments, ", "))
+	if returnType != "void" {
+		call = "return " + call
+	}
+	w.Writeln("    public %s%s %s (%s)", modifier, returnType, method.MethodName, strings.Join(parameters, ", "))
+	w.Writeln("    {")
+	w.Writelns("      ", pointers)
+	w.Writeln("      %s", call)
+	w.Writeln("    }")
+	w.Writeln("")
+	return nil
+}
+
+func writeCSharpClearCallbacks(component ComponentDefinition, w LanguageWriter, modifier string, handle string) {
+	if len(component.Functions) == 0 || csharpHasMethod(component, "ClearCallbacks") {
+		return
+	}
+	w.Writeln("    /// <summary>")
+	w.Writeln("    /// Releases the delegates that were passed to this object. The library must not call them any more.")
+	w.Writeln("    /// </summary>")
+	w.Writeln("    public %svoid ClearCallbacks ()", modifier)
+	w.Writeln("    {")
+	w.Writeln("      Internal.%sWrapper.ClearCallbacks (%s);", component.NameSpace, handle)
+	w.Writeln("    }")
+	w.Writeln("")
+}
+
+// writeCSharpCallbacks writes the functions that turn delegates into function pointers for the library.
+func writeCSharpCallbacks(component ComponentDefinition, w LanguageWriter) error {
+	if len(component.Functions) == 0 {
+		return nil
+	}
+	NameSpace := component.NameSpace
+	w.Writelns("      ", strings.Split(`// The delegates that the library can call. They must not be garbage collected, and only ClearCallbacks knows when they are not used any more.
+private static readonly System.Collections.Generic.Dictionary<IntPtr, System.Collections.Generic.Dictionary<Delegate, Delegate>> Callbacks = new System.Collections.Generic.Dictionary<IntPtr, System.Collections.Generic.Dictionary<Delegate, Delegate>>();
+
+// An exception must not pass through the library, so it is thrown again when the library returns.
+[ThreadStatic]
+private static System.Runtime.ExceptionServices.ExceptionDispatchInfo CallbackException;
+
+private static void StoreCallbackException (Exception exception)
+{
+  if (CallbackException == null)
+    CallbackException = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+}
+
+public static void ThrowCallbackException ()
+{
+  var exception = CallbackException;
+  CallbackException = null;
+  if (exception != null)
+    exception.Throw();
+}
+
+private static IntPtr KeepCallback (IntPtr Handle, Delegate callback, Func<Delegate> createInternal)
+{
+  lock (Callbacks) {
+    System.Collections.Generic.Dictionary<Delegate, Delegate> objectCallbacks;
+    if (!Callbacks.TryGetValue(Handle, out objectCallbacks)) {
+      objectCallbacks = new System.Collections.Generic.Dictionary<Delegate, Delegate>();
+      Callbacks[Handle] = objectCallbacks;
+    }
+    Delegate internalCallback;
+    if (!objectCallbacks.TryGetValue(callback, out internalCallback)) {
+      internalCallback = createInternal();
+      objectCallbacks[callback] = internalCallback;
+    }
+    return Marshal.GetFunctionPointerForDelegate(internalCallback);
+  }
+}
+
+public static void ClearCallbacks (IntPtr Handle)
+{
+  lock (Callbacks) {
+    Callbacks.Remove(Handle);
+  }
+}
+
+private static unsafe String ReadCallbackString (IntPtr data)
+{
+  if (data == IntPtr.Zero)
+    return "";
+  int length = 0;
+  while (((Byte*) data)[length] != 0)
+    length++;
+  byte[] bytes = new byte[length];
+  Marshal.Copy(data, bytes, 0, length);
+  return Encoding.UTF8.GetString(bytes);
+}
+
+private static unsafe void WriteCallbackString (String value, UInt32 size, IntPtr needed, IntPtr data)
+{
+  byte[] bytes = Encoding.UTF8.GetBytes(value ?? "");
+  if (needed != IntPtr.Zero)
+    *(UInt32*) needed = (UInt32) bytes.Length + 1;
+  if ((data != IntPtr.Zero) && (size > 0)) {
+    int length = (int) Math.Min((UInt32) bytes.Length, size - 1);
+    Marshal.Copy(bytes, 0, data, length);
+    ((Byte*) data)[length] = 0;
+  }
+}
+`, "\n"))
+	for _, functionType := range component.Functions {
+		if !isCSharpFunctionTypeSupported(component, functionType) {
+			continue
+		}
+		if err := writeCSharpCallback(component, functionType, w, NameSpace); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// getCSharpCallbackElement returns the internal type of a value or an array element, and the expressions that convert
+// the internal value to the public type and the other way round.
+func getCSharpCallbackElement(param ComponentDefinitionParam, NameSpace string, internal string, public string) (string, string, string, error) {
+	elementType := param.ParamType
+	elementClass := param.ParamClass
+	switch param.ParamType {
+	case "basicarray":
+		elementType = param.ParamClass
+		elementClass = ""
+	case "structarray":
+		elementType = "struct"
+	}
+	internalType, err := getCSharpParameterType(elementType, NameSpace, elementClass, true)
+	if err != nil {
+		return "", "", "", err
+	}
+	switch elementType {
+	case "bool":
+		return internalType, internal + " != 0", fmt.Sprintf("(Byte) (%s ? 1 : 0)", public), nil
+	case "enum":
+		return internalType, fmt.Sprintf("(%s) %s", getCSharpTypeName("e", elementClass), internal), "(Int32) " + public, nil
+	case "struct":
+		_, structName, _ := decomposeParamClassName(elementClass)
+		wrapper := getCSharpInternalWrapperName(elementClass, NameSpace)
+		return internalType, fmt.Sprintf("%s.convertInternalToStruct_%s(%s)", wrapper, structName, internal), fmt.Sprintf("%s.convertStructToInternal_%s(%s)", wrapper, structName, public), nil
+	}
+	return internalType, internal, public, nil
+}
+
+func writeCSharpCallback(component ComponentDefinition, functionType ComponentDefinitionFunctionType, w LanguageWriter, NameSpace string) error {
+	parameters := []string{}
+	defaults := []string{}
+	before := []string{}
+	after := []string{}
+	arguments := []string{}
+	returnAssignment := ""
+
+	for _, param := range functionType.Params {
+		data := "data" + param.ParamName
+		value := "value" + param.ParamName
+		publicType, err := getCSharpParameterType(param.ParamType, NameSpace, param.ParamClass, false)
+		if err != nil {
+			return err
+		}
+
+		if param.ParamPass == "in" {
+			arguments = append(arguments, value)
+			switch param.ParamType {
+			case "string":
+				parameters = append(parameters, "IntPtr "+data)
+				before = append(before, fmt.Sprintf("%s %s = ReadCallbackString(%s);", publicType, value, data))
+			case "class", "optionalclass":
+				parameters = append(parameters, "IntPtr "+data)
+				before = append(before,
+					fmt.Sprintf("%s %s = null;", publicType, value),
+					fmt.Sprintf("if (%s != IntPtr.Zero) {", data),
+					"  // The object releases its handle, so it needs its own reference",
+					fmt.Sprintf("  Int32 errorCode%s = %s (%s);", param.ParamName, component.Global.AcquireMethod, data),
+					fmt.Sprintf("  if (errorCode%s != 0)", param.ParamName),
+					fmt.Sprintf("    ThrowError (IntPtr.Zero, errorCode%s);", param.ParamName),
+					fmt.Sprintf("  %s = PolymorphicFactory<%s>(%s);", value, publicType, data),
+					"}")
+			case "struct":
+				internalType, toPublic, _, err := getCSharpCallbackElement(param, NameSpace, "", "")
+				if err != nil {
+					return err
+				}
+				toPublic = strings.Replace(toPublic, "()", fmt.Sprintf("(*(%s*) %s)", internalType, data), 1)
+				parameters = append(parameters, "IntPtr "+data)
+				before = append(before, fmt.Sprintf("%s %s = (%s == IntPtr.Zero) ? new %s() : %s;", publicType, value, data, publicType, toPublic))
+			case "basicarray", "structarray":
+				internalType, _, _, err := getCSharpCallbackElement(param, NameSpace, "", "")
+				if err != nil {
+					return err
+				}
+				_, toPublic, _, _ := getCSharpCallbackElement(param, NameSpace, fmt.Sprintf("((%s*) %s)[index]", internalType, data), "")
+				parameters = append(parameters, "UInt64 size"+param.ParamName, "IntPtr "+data)
+				before = append(before,
+					fmt.Sprintf("%s %s = new %s[(%s == IntPtr.Zero) ? 0 : size%s];", publicType, value, strings.TrimSuffix(publicType, "[]"), data, param.ParamName),
+					fmt.Sprintf("for (int index = 0; index < %s.Length; index++)", value),
+					fmt.Sprintf("  %s[index] = %s;", value, toPublic))
+			default:
+				internalType, toPublic, _, err := getCSharpCallbackElement(param, NameSpace, data, "")
+				if err != nil {
+					return err
+				}
+				parameters = append(parameters, internalType+" "+data)
+				before = append(before, fmt.Sprintf("%s %s = %s;", publicType, value, toPublic))
+			}
+			continue
+		}
+
+		if param.ParamPass == "return" {
+			returnAssignment = fmt.Sprintf("%s %s = ", publicType, value)
+		} else {
+			before = append(before, fmt.Sprintf("%s %s;", publicType, value))
+			arguments = append(arguments, "out "+value)
+		}
+		needed := "needed" + param.ParamName
+		switch param.ParamType {
+		case "string":
+			parameters = append(parameters, "UInt32 size"+param.ParamName, "IntPtr "+needed, "IntPtr "+data)
+			writeString := fmt.Sprintf("WriteCallbackString(%%s, size%s, %s, %s);", param.ParamName, needed, data)
+			defaults = append(defaults, fmt.Sprintf(writeString, "\"\""))
+			after = append(after, fmt.Sprintf(writeString, value))
+		case "basicarray", "structarray":
+			internalType, _, toInternal, err := getCSharpCallbackElement(param, NameSpace, "", value+"[index]")
+			if err != nil {
+				return err
+			}
+			parameters = append(parameters, "UInt64 size"+param.ParamName, "IntPtr "+needed, "IntPtr "+data)
+			defaults = append(defaults, fmt.Sprintf("if (%s != IntPtr.Zero)", needed), fmt.Sprintf("  *(UInt64*) %s = 0;", needed))
+			after = append(after,
+				fmt.Sprintf("if (%s != null) {", value),
+				fmt.Sprintf("  if (%s != IntPtr.Zero)", needed),
+				fmt.Sprintf("    *(UInt64*) %s = (UInt64) %s.Length;", needed, value),
+				fmt.Sprintf("  for (int index = 0; (%s != IntPtr.Zero) && (index < %s.Length) && ((UInt64) index < size%s); index++)", data, value, param.ParamName),
+				fmt.Sprintf("    ((%s*) %s)[index] = %s;", internalType, data, toInternal),
+				"}")
+		default:
+			internalType, _, toInternal, err := getCSharpCallbackElement(param, NameSpace, "", value)
+			if err != nil {
+				return err
+			}
+			parameters = append(parameters, "IntPtr "+data)
+			defaults = append(defaults, fmt.Sprintf("if (%s != IntPtr.Zero)", data), fmt.Sprintf("  *(%s*) %s = default(%s);", internalType, data, internalType))
+			after = append(after, fmt.Sprintf("if (%s != IntPtr.Zero)", data), fmt.Sprintf("  *(%s*) %s = %s;", internalType, data, toInternal))
+		}
+	}
+
+	name := functionType.FunctionName
+	w.Writeln("      [UnmanagedFunctionPointer(CallingConvention.Cdecl)]")
+	w.Writeln("      private delegate void Internal%s (%s);", name, strings.Join(parameters, ", "))
+	w.Writeln("")
+	w.Writeln("      public static IntPtr GetCallbackPointer (IntPtr Handle, %s callback)", name)
+	w.Writeln("      {")
+	w.Writeln("        if (callback == null)")
+	w.Writeln("          return IntPtr.Zero;")
+	w.Writeln("        return KeepCallback(Handle, callback, () => CreateInternal%s(callback));", name)
+	w.Writeln("      }")
+	w.Writeln("")
+	w.Writeln("      private static unsafe Internal%s CreateInternal%s (%s callback)", name, name, name)
+	w.Writeln("      {")
+	w.Writeln("        return (%s) => {", strings.Join(parameters, ", "))
+	w.Writelns("          ", defaults)
+	w.Writeln("          try {")
+	w.Writelns("            ", before)
+	w.Writeln("            %scallback (%s);", returnAssignment, strings.Join(arguments, ", "))
+	w.Writelns("            ", after)
+	w.Writeln("          } catch (Exception exception) {")
+	w.Writeln("            StoreCallbackException(exception);")
+	w.Writeln("          }")
+	w.Writeln("        };")
+	w.Writeln("      }")
+	w.Writeln("")
 	return nil
 }
 
