@@ -1,0 +1,25 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio 15
+VisualStudioVersion = 15.0.28307.539
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("498284d1-1b82-4242-9278-6b31773207d3") = "KitchenSink_Example", "KitchenSink_Example.csproj", "dd2fab00-9c34-4a95-bb26-b16f01f4c153"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		dd2fab00-9c34-4a95-bb26-b16f01f4c153.Debug|x64.ActiveCfg = Debug|x64
+		dd2fab00-9c34-4a95-bb26-b16f01f4c153.Debug|x64.Build.0 = Debug|x64
+		dd2fab00-9c34-4a95-bb26-b16f01f4c153.Release|x64.ActiveCfg = Release|x64
+		dd2fab00-9c34-4a95-bb26-b16f01f4c153.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = e2c1cc00-b45c-474d-9460-0eadeb5bcc0b
+	EndGlobalSection
+EndGlobal

@@ -18,6 +18,7 @@
 	</license>
 
 	<bindings>
+		<binding language="CSharp" indentation="tabs" />
 		<binding language="Cpp" indentation="tabs" />
 		<binding language="CppDynamic" indentation="tabs" />
 		<binding language="CDynamic" indentation="tabs" />
