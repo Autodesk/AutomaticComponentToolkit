@@ -265,11 +265,12 @@ LibUnitTestHandle loadLibUnitTestLibrary (const char * pFileName)
 
         return (LibUnitTestHandle) pWrapperTable;
     }
+    return 0;
 }
 
 void unloadLibUnitTestLibrary (LibUnitTestHandle nLibraryHandle)
 {
-    sLibUnitTestDynamicWrapperTable * pWrapperTable = (sLibUnitTestDynamicWrapperTable *) malloc (sizeof (sLibUnitTestDynamicWrapperTable));
+    sLibUnitTestDynamicWrapperTable * pWrapperTable = (sLibUnitTestDynamicWrapperTable *) nLibraryHandle;
     if (pWrapperTable != NULL) {
         ReleaseLibUnitTestWrapperTable (pWrapperTable);
         free (pWrapperTable);

@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"unsafe"
 	"runtime"
+	"sync"
 )
 
 type ref = C.LibPrimesHandle
@@ -108,6 +109,13 @@ func progressCallback(progressPercentage C.float, shouldAbort C.bool) {
 type Wrapper struct {
 	_ [0]func() // uncomparable; to make == not compile
 	LibraryHandle ref
+	state *libraryState // shared by all copies of the wrapper
+}
+
+// libraryState keeps finalizers from calling into a library that has been unloaded.
+type libraryState struct {
+	mutex sync.RWMutex
+	unloaded bool
 }
 
 // Base represents a LibPrimes class.
@@ -333,6 +341,13 @@ func (wrapper Wrapper) releaseC(r *ref) error {
 	if r == nil || *r == nil {
 		return nil
 	}
+	if wrapper.state != nil {
+		wrapper.state.mutex.RLock()
+		defer wrapper.state.mutex.RUnlock()
+		if wrapper.state.unloaded {
+			return nil
+		}
+	}
 	return wrapper.ReleaseInstance(Base{Ref: *r})
 }
 
@@ -356,6 +371,26 @@ func LoadLibrary (libraryPath string) (Wrapper, error) {
 		return wrapper, makeError (LIBPRIMES_ERROR_COULDNOTLOADLIBRARY)
 	}
 	
+	wrapper.state = new(libraryState)
 	return wrapper, nil
 	
+}
+
+// Unload unloads the library. Calling it more than once has no effect.
+// Release all instances first: neither they nor copies of the wrapper may be used afterwards.
+func (wrapper *Wrapper) Unload() {
+	if wrapper.LibraryHandle == nil {
+		return
+	}
+	handle := wrapper.LibraryHandle
+	wrapper.LibraryHandle = nil
+	if wrapper.state != nil {
+		wrapper.state.mutex.Lock()
+		defer wrapper.state.mutex.Unlock()
+		if wrapper.state.unloaded {
+			return
+		}
+		wrapper.state.unloaded = true
+	}
+	C.unloadLibPrimesLibrary(handle)
 }
