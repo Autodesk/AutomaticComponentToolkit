@@ -21,11 +21,13 @@ package libprimes
 #cgo linux LDFLAGS: -ldl
 #include "libprimes_dynamic.h"
 
+extern void progressCallback(LibPrimes_single, bool *);
 */
 import "C"
 
 import (
 	"fmt"
+	"sync/atomic"
 	"unsafe"
 	"runtime"
 )
@@ -92,16 +94,29 @@ func makeError(errorcode uint32) error {
 }
 
 // ProgressCallbackFunc callback to report calculation progress and query whether it should be aborted.
-type ProgressCallbackFunc = func(progressPercentage float32, shouldAbort bool)
+// The library calls the function that was passed most recently, regardless of the instance it was passed to.
+type ProgressCallbackFunc = func(progressPercentage float32, shouldAbort *bool)
 
-var progressCallbackFunc ProgressCallbackFunc
+var progressCallbackFunc atomic.Value // the current ProgressCallbackFunc
 
 //export progressCallback
-func progressCallback(progressPercentage C.float, shouldAbort C.bool) {
-	if progressCallbackFunc == nil {
+func progressCallback(progressPercentage C.LibPrimes_single, shouldAbort *C.bool) {
+	_callback, _ := progressCallbackFunc.Load().(ProgressCallbackFunc)
+	if _callback == nil {
 		return
 	}
-	progressCallbackFunc(float32(progressPercentage), bool(shouldAbort))
+	_callback(float32(progressPercentage), (*bool)(shouldAbort))
+}
+
+// registerProgressCallbackFunc makes callback the current ProgressCallbackFunc. It returns the C function to pass to the library,
+// and a function that restores the previous callback.
+func registerProgressCallbackFunc(callback ProgressCallbackFunc) (C.LibPrimesProgressCallback, func()) {
+	if callback == nil {
+		return nil, func() {}
+	}
+	previous, _ := progressCallbackFunc.Load().(ProgressCallbackFunc)
+	progressCallbackFunc.Store(callback)
+	return (C.LibPrimesProgressCallback)(C.progressCallback), func() { progressCallbackFunc.Store(previous) }
 }
 
 // Wrapper represents the number wrapper
@@ -189,11 +204,12 @@ func (inst Calculator) Calculate() error {
 
 // SetProgressCallback sets the progress callback function.
 func (inst Calculator) SetProgressCallback(progressCallback ProgressCallbackFunc) error {
-	ret := C.CCall_libprimes_calculator_setprogresscallback(inst.wrapperRef.LibraryHandle, inst.Ref, (C.LibPrimesProgressCallback)(unsafe.Pointer(&progressCallback)))
+	_progressCallbackPtr, _progressCallbackRestore := registerProgressCallbackFunc(progressCallback)
+	ret := C.CCall_libprimes_calculator_setprogresscallback(inst.wrapperRef.LibraryHandle, inst.Ref, _progressCallbackPtr)
 	if ret != 0 {
+		_progressCallbackRestore()
 		return makeError(uint32(ret))
 	}
-	progressCallbackFunc = progressCallback
 	return nil
 }
 
